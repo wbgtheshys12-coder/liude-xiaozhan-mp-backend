@@ -67,7 +67,7 @@
       <view class="count-row">
         <view wx:for="{{countOptions}}" wx:key="value" class="count-option {{recommendationCount == item.value ? 'active' : ''}} {{item.locked ? 'locked' : ''}}" data-value="{{item.value}}" data-locked="{{item.locked}}" bindtap="setRecommendationCount">{{item.label}}</view>
       </view>
-      <text class="hint">当前默认开放 6 所推荐；10 所推荐与收费权益显示为待开发。</text>
+      <text class="hint">免费查看 2 所院校。扩展服务开放后，单次合计最多 10 所。结果和匹配评分仅供参考，不是录取概率，具体要求以高校官网为准。</text>
     </view>
     <label class="field"><text class="label">目标专业方向<text class="required-mark">* 必填</text></text><input placeholder-class="input-placeholder" class="input" value="{{profile.targetField}}" data-field="targetField" bindinput="onFieldInput" placeholder="数据科学 / 机械工程 / 通信技术" /></label>
     <view class="field">
@@ -167,9 +167,10 @@
   </view>
 
   <view wx:if="{{paywallVisible}}" class="paywall-card">
-    <text class="section-title">待开发功能</text>
+    <text class="section-title">{{internalTestCheckout ? '扩展推荐 · 内部测试' : '待开发功能'}}</text>
     <view class="summary">{{paywallMessage}}</view>
     <button class="secondary-button" style="margin-top: 22rpx;" bindtap="closePaywall">我知道了</button>
+    <button wx:if="{{internalTestCheckout}}" class="primary-button" bindtap="openTestCheckout">前往模拟付款</button>
   </view>
   <view class="panel">
     <view class="button-row">

@@ -2,6 +2,8 @@
   <view class="hero">
     <text class="eyebrow">课程服务</text>
     <text class="title">网课中心</text>
+    <navigator class="course-card" url="/pages/live/live?institution=cctalk">进入 CCtalk · 留德小栈德语 ›</navigator>
+    <button size="mini" bindtap="viewInstitutionCard">查看 CCtalk 机构名片</button>
     <text class="summary">{{notice}}</text>
     <text class="protect-note">{{protectNote}}</text>
   </view>

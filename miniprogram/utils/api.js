@@ -445,11 +445,15 @@ function deleteStudentMaterial(id) {
   });
 }
 
-function downloadMaterialFile(id, admin = false, authRetried = false) {
+function downloadMaterialFile(id, admin = false) {
+  return downloadPrivateFile(`${admin ? "/api/mp/admin/material-file/" : "/api/mp/material-file/"}${encodeURIComponent(id)}`);
+}
+
+function downloadPrivateFile(path, authRetried = false) {
   const token = getToken();
   return new Promise((resolve, reject) => {
     wx.downloadFile({
-      url: `${env.API_BASE_URL}${admin ? "/api/mp/admin/material-file/" : "/api/mp/material-file/"}${encodeURIComponent(id)}`,
+      url: `${env.API_BASE_URL}${path}`,
       header: token ? { Authorization: `Bearer ${token}` } : {},
       success(result) {
         if (result.statusCode >= 200 && result.statusCode < 300 && result.tempFilePath) {
@@ -457,7 +461,7 @@ function downloadMaterialFile(id, admin = false, authRetried = false) {
           return;
         }
         if (result.statusCode === 401 && token && !authRetried) {
-          refreshSession().then(() => downloadMaterialFile(id, admin, true)).then(resolve, reject);
+          refreshSession().then(() => downloadPrivateFile(path, true)).then(resolve, reject);
           return;
         }
         reject(new Error(result.statusCode === 404 ? "资料文件不存在或已迁移，请联系管理员核对存储" : result.statusCode === 401 ? "登录已失效，请重新登录后查看资料" : result.statusCode === 403 ? "当前账号没有查看该资料的权限" : `资料下载失败：${result.statusCode}`));
@@ -505,11 +509,11 @@ function getMessages() {
   return request({ url: "/api/mp/messages" });
 }
 
-function sendMessage(content) {
+function sendMessage(content, channel) {
   return request({
     url: "/api/mp/messages",
     method: "POST",
-    data: { content }
+    data: { content, channel }
   });
 }
 
@@ -917,6 +921,8 @@ function openPrivacyContract() {
 }
 
 module.exports = {
+  downloadReviewedFile: id=>downloadPrivateFile(`/api/mp/service-orders/reviewed-file?id=${encodeURIComponent(id)}`),
+  submitStudentPost: (title,content)=>request({url:"/api/mp/posts/submit",method:"POST",data:{title,content}}),
   clearSession,
   ensureLogin,
   getPublicCatalog,

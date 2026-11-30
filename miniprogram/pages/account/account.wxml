@@ -13,13 +13,18 @@
 
   <view class="panel payment-panel">
     <view wx:if="{{serviceCatalog.visible}}" class="panel">
-      <text class="section-title">留学服务方案（{{serviceCatalog.enabled ? '可付款' : '准备中，仅建单不扣款'}}）</text>
+      <text class="section-title">留学服务方案（{{serviceCatalog.internalTestCheckout ? '内部模拟付款' : serviceCatalog.enabled ? '企业支付宝网页付款' : '准备中，仅建单不扣款'}}）</text>
+      <text wx:if="{{serviceCatalog.internalTestCheckout}}" class="tip">模拟订单沿用学生端价格及审核流程，实付 ¥0，不调用支付宝。请使用虚构学生资料测试。</text>
       <text class="tip">{{serviceCatalog.disclaimer}}</text>
       <textarea class="textarea" value="{{serviceNote}}" bindinput="editServiceNote" maxlength="4000" placeholder="目标高校、专业及文书要求；不要填写证件号码。已保存的个人资料将随本单提供给老师。" />
       <view wx:for="{{serviceCatalog.plans}}" wx:key="id" class="product-card"><text class="product-title">{{item.title}} · {{item.priceText}}</text><text class="tip">{{item.scope}}</text><button data-id="{{item.id}}" disabled="{{serviceBusy}}" bindtap="reserveService">确认范围并建单（不扣款）</button></view>
-      <text class="section-title">我的服务订单</text>
-      <view wx:for="{{serviceOrders}}" wx:key="id" class="order-card"><text>{{item.title}} · {{item.status == 'AWAITING_PAYMENT' ? '待付款' : item.status == 'PAID' ? '已付款，待处理' : item.status == 'REVIEWING' ? '老师核对中' : item.status == 'NEEDS_INFO' ? '待补充资料' : item.status == 'DELIVERED' ? '已交付' : '退款申请待处理'}}</text><text class="tip">{{item.teacherNote || '尚无老师处理说明'}}</text><button wx:if="{{item.status == 'AWAITING_PAYMENT'}}" disabled="{{!serviceCatalog.enabled || serviceBusy}}" data-id="{{item.id}}" bindtap="checkoutService">{{serviceCatalog.enabled ? '确认付款' : '支付待开通'}}</button><button wx:if="{{item.status == 'NEEDS_INFO'}}" disabled="{{serviceBusy}}" data-id="{{item.id}}" bindtap="supplementService">提交上方补充说明及最新已保存资料</button></view>
     </view>
+    <view wx:if="{{serviceCatalog.visible || serviceOrders.length}}" class="panel">
+      <text class="section-title">我的服务订单</text>
+      <button bindtap="loadServices">刷新订单状态</button>
+      <view wx:for="{{serviceOrders}}" wx:key="id" class="order-card" id="service-{{item.id}}"><text>{{item.testMode ? '【内部测试】' : ''}}{{item.title}} · {{item.status == 'AWAITING_PAYMENT' ? '待付款' : item.status == 'PAID' ? (item.testMode ? '模拟付款成功，未扣款' : '已付款，待处理') : item.status == 'REVIEWING' ? '老师核对中' : item.status == 'NEEDS_INFO' ? '待补充资料' : item.status == 'DELIVERED' ? '已交付' : '退款申请待处理'}}</text><text class="tip">{{item.teacherNote || '尚无老师处理说明'}}</text><button wx:if="{{item.status == 'AWAITING_PAYMENT'}}" disabled="{{!item.checkoutEnabled || serviceBusy}}" data-id="{{item.id}}" bindtap="checkoutService">{{item.checkoutEnabled ? (item.testMode ? '付款（模拟）' : '获取支付宝付款链接') : '支付待开通'}}</button><button wx:if="{{(item.status == 'NEEDS_INFO' || item.status == 'AWAITING_PAYMENT') && item.productId != 'recommendation_10'}}" disabled="{{serviceBusy}}" data-id="{{item.id}}" bindtap="supplementService">同步上方说明及最新保存的文书资料</button><text wx:if="{{item.reviewContact}}" class="tip">文书老师已在小程序发出联系留言。</text><button wx:if="{{item.reviewContact}}" bindtap="openReviewMessages">查看老师留言</button><block wx:if="{{item.status == 'DELIVERED' && item.delivery}}"><text class="product-title">{{item.delivery.label}}</text><text class="tip">核对说明：{{item.delivery.note}}</text><button data-id="{{item.id}}" disabled="{{serviceBusy}}" bindtap="openReviewedFile">下载并打开核对版 PDF</button></block></view>
+    </view>
+    <block wx:if="{{!serviceCatalog.internalTestCheckout}}">
     <view class="status-row">
       <text class="section-title">{{payment.title}}</text>
       <text class="status-badge {{payment.paymentReady ? 'ready' : ''}}">{{payment.paymentReady ? '已开放' : payment.documentDownloadFree ? '免费内测' : '准备中'}}</text>
@@ -66,7 +71,8 @@
       <text class="security-tip">这里只显示是否完成，不显示密钥、私钥或银行账号原文。</text>
     </view>
 
-    <text class="tip">收费上线后只通过微信支付展示价格并由用户确认，不会要求用户向页面展示的银行账户直接转账。</text>
+    <text class="tip">付款前核对服务、金额和收款商家；不会要求向个人账号直接转账。</text>
     <text class="tip">购买权益与当前微信账号绑定；付款前请确认当前登录账号正确。</text>
+    </block>
   </view>
 </view>

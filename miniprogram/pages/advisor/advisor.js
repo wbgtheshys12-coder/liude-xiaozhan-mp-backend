@@ -154,10 +154,10 @@ function buildSelectionState(profile) {
 
 function buildCountOptions(entitlements) {
   const paidEnabled = Boolean(entitlements?.recommendationCount);
-  const freeCounts = env.FREE_RECOMMENDATION_COUNTS || [1];
-  return [1, 3, 6, 10].map((value) => ({
+  const freeCounts = env.FREE_RECOMMENDATION_COUNTS || [2];
+  return [2, 10].map((value) => ({
     value,
-    label: freeCounts.includes(value) ? `${value} 所` : `${value} 所 待开发`,
+    label: freeCounts.includes(value) ? `${value} 所 · 免费` : paidEnabled ? `最多 ${value} 所 · 已开通` : `最多 ${value} 所 · 暂未开放`,
     locked: !freeCounts.includes(value) && !paidEnabled
     }));
 }
@@ -279,7 +279,7 @@ Page({
     showKeyCourses: false,
     profile: defaultProfile(),
     ...buildLocationState(defaultProfile()),
-    recommendationCount: 6,
+    recommendationCount: 2,
     countOptions: buildCountOptions({}),
     files: [],
     transcriptRows: [],
@@ -315,6 +315,7 @@ Page({
     };
     this.setData({
       ...(wx.getStorageSync(env.scopedKey(ADVISOR_DRAFT)) || {}),
+      recommendationCount: 2,
       experienceData: experience.load(),
       countOptions: buildCountOptions(session.entitlements || {}),
       profile,
@@ -336,6 +337,13 @@ Page({
     const profile = { ...defaultProfile(), ...experience.independentNotes(studentProfile.getStored(), experience.load()) };
     this.profileScope = scope;
     this.setData({ profile, experienceData: experience.load(), ...(changedAccount ? { files: [], transcriptRows: [], transcriptReviewed: false, currentStep: 0 } : {}), ...buildLocationState(profile), ...buildSelectionState(profile) });
+    if(getApp().globalData.token&&typeof api.getPaymentStatus==="function")api.getPaymentStatus().then(status=>{
+      if(scope!==env.scopedKey(""))return;
+      const countOptions=buildCountOptions({...status.entitlements,recommendationCount:Boolean(status.entitlements?.recommendationCount||status.testRecommendationReady)});
+      if(status.testRecommendationReady&&countOptions[1])countOptions[1].label="最多 10 所 · 模拟权益";
+      this.setData({internalTestCheckout:Boolean(status.internalTestCheckout),countOptions,
+        ...(countOptions[1]?.locked&&this.data.recommendationCount===10?{recommendationCount:2}:{})});
+    }).catch(()=>{});
   },
 
   onUnload() {
@@ -497,7 +505,7 @@ Page({
     const value = Number(event.currentTarget.dataset.value);
     const locked = event.currentTarget.dataset.locked;
     if (locked === true || locked === "true") {
-      this.showPaywall("10 所推荐与收费权益正在开发中，当前请使用已开放的 6 所推荐。");
+      this.showPaywall(this.data.internalTestCheckout?"先创建扩展推荐的测试订单并模拟付款，即可体验一次最多 10 所院校推荐。":"扩展推荐暂未开放，当前可免费查看 2 所院校的参考推荐。");
       return;
     }
     this.setData({ recommendationCount: value });
@@ -513,6 +521,7 @@ Page({
   closePaywall() {
     this.setData({ paywallVisible: false });
   },
+  openTestCheckout(){wx.navigateTo({url:"/pages/account/account"});},
 
   chooseFiles() {
     if (!api.ensureLogin()) return;
@@ -758,7 +767,7 @@ Page({
     if (!hasTranscriptEvidence(this.data.files, this.data.transcriptRows)) {
       wx.showModal({
         title: "补充课程信息",
-        content: "目前还没有具体课程信息。系统仍可根据专业、目标方向、城市、语言等已填信息生成 6 所初步推荐；也可返回补充课程，提高匹配依据完整度。",
+        content: "目前还没有具体课程信息。系统仍可根据专业、目标方向、城市、语言等已填信息生成初步推荐；也可返回补充课程，提高匹配依据完整度。",
         confirmText: "按现有信息推荐",
         cancelText: "返回填写",
         success: (result) => {

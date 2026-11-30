@@ -31,7 +31,7 @@
           <button class="tab" data-tab="bookings" type="button">预约</button>
           <button class="tab" data-tab="uploads" type="button">学生资料</button>
           <button class="tab" data-tab="messages" type="button">客服消息</button>
-          <button class="tab" data-tab="payments" type="button">支付订单</button>
+          <button class="tab" data-tab="payments" type="button">服务订单</button>
           <button class="tab" data-tab="stats" type="button">统计</button>
           <button class="tab" data-tab="posts" type="button">资讯审核</button>
           <button class="tab" data-tab="catalog" type="button">院校专业资料库</button>
@@ -89,8 +89,8 @@
         </section>
 
         <section id="paymentsView" class="view hidden">
-          <div class="panel"><h2>服务订单与文书老师工作台</h2><p class="fine-print">仅验签通过的支付回调可确认已支付。老师可开始审核、退回补充、交付或登记退款申请；登记退款不等于完成退款。资料仅供内部履约，勿转发无关人员。</p><div id="serviceOrdersList" class="cards"></div></div>
-          <div class="panel"><div class="section-head"><h2>支付订单</h2><button class="ghost refresh" data-resource="payments" type="button">刷新</button></div><p class="fine-print">仅显示脱敏用户标识和订单状态；退款首版请在微信支付商户平台人工处理。</p><div id="paymentsList" class="cards"></div></div>
+          <div class="panel"><h2>服务订单与文书老师工作台</h2><p class="fine-print">已付款的文书订单请先主动联系学生，确认目标院校及截止时间。核对后在 PDF 中标明“人工核对版”，填写核对说明并上传交付。文件只在学生本人的订单中开放下载。资料仅供内部履约，勿转发无关人员。登记退款不等于完成退款。</p><div id="serviceOrdersList" class="cards"></div></div>
+          <div class="panel"><div class="section-head"><h2>历史微信支付订单</h2><button class="ghost refresh" data-resource="payments" type="button">刷新</button></div><p class="fine-print">新服务单的支付宝收款与退款应在对应企业支付宝商家后台对账；本系统目前不自动退款。</p><div id="paymentsList" class="cards"></div></div>
         </section>
 
         <section id="postsView" class="view hidden">

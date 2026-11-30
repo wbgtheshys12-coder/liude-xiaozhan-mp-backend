@@ -6,7 +6,8 @@ const vm = require('node:vm');
 test('source review preserves Chinese inputs and clears when inputs invalidate the draft', () => {
   let page;
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../miniprogram/pages/tools/tools.js'), 'utf8'), {
-    require: () => ({}), Page: value => { page = value; }, console,
+    require: id => id.endsWith("/document-offer") ? require("../miniprogram/utils/document-offer") : ({}),
+    Page: value => { page = value; }, console,
   });
   page.setData = values => Object.assign(page.data, values);
   const form = {latinName:'Demo Student', projectsInternships:'仅有课程作业，无实习'};

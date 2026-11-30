@@ -4,6 +4,10 @@ Page({
   },
 
   onLoad(options) {
+    if(options.institution==="cctalk") {
+      this.setData({institution:true, liveUrl:"https://m.cctalk.com/inst/s28dglgd?xh_fshareuid=180104582&platform=iphone&channel=copy"});
+      wx.setNavigationBarTitle({title:"留德小栈德语 · CCtalk"}); return;
+    }
     let liveUrl = "";
     try {
       liveUrl = decodeURIComponent(options.url || "");
@@ -27,5 +31,7 @@ Page({
         wx.setNavigationBarTitle({ title: "课程直播" });
       }
     }
-  }
+  },
+  loadFailed(){if(this.data.institution)this.setData({failed:true});},
+  copyInstitution(){wx.setClipboardData({data:this.data.liveUrl});}
 });

@@ -17,6 +17,7 @@ function formatRefreshTime() {
 
 Page({
   data: {
+    contactCard:require("../../utils/env").API_BASE_URL+"/api/mp/public/after-sales-contact.jpg",
     loading: true,
     sending: false,
     records: [],
@@ -98,7 +99,15 @@ Page({
     this.setData({ content: String(event.detail.value || "").slice(0, 1000) });
   },
 
-  onLoad(options) { if (options.course) this.setData({ content: `【课程反馈：${options.course}】\n` }); },
+  onLoad(options) {
+    if(options.channel==="after_sales"){this.setData({afterSales:true});wx.setNavigationBarTitle({title:"售后服务"});}
+    if (options.course) this.setData({ content: `【课程反馈：${options.course}】\n` });
+  },
+  viewContact(){wx.previewImage({urls:[this.data.contactCard]});},
+  openReviewedOrder(event){
+    const id=event.currentTarget.dataset.order;
+    if(/^svc_[0-9a-f-]{36}$/.test(id||""))wx.navigateTo({url:`/pages/account/account?order=${encodeURIComponent(id)}`});
+  },
 
   sendMessage() {
     if (!api.ensureLogin()) return;
@@ -110,7 +119,7 @@ Page({
     if (this.data.sending) return;
     this.setData({ sending: true });
     api
-      .sendMessage(content)
+      .sendMessage(content,this.data.afterSales?"after_sales":"consult")
       .then((result) => {
         this.setData({ content: "" });
         wx.showToast({ title: result.message || "发送成功", icon: "success" });

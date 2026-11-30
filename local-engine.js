@@ -1649,7 +1649,7 @@ function splitPreference(value) {
 
 function normalizeRecommendationCount(value) {
   const count = Number(value || 6);
-  return [1, 3, 6, 10].includes(count) ? count : 6;
+  return [1, 2, 3, 6, 10].includes(count) ? count : 6;
 }
 
 function programCorpus(program) {
@@ -2622,7 +2622,7 @@ function buildStandaloneRecommendation(profile, transcriptSummary) {
     seenPrograms.add(key);
     return true;
   });
-  const ranked = programs
+  const rankedPrograms = programs
     .map((program) => {
       const scored = scoreProgram(program, context);
       if (curatedFallbackMatches(program, context)) {
@@ -2635,8 +2635,14 @@ function buildStandaloneRecommendation(profile, transcriptSummary) {
       }
       return { program, ...scored };
     })
-    .sort((a, b) => b.score - a.score || rankingPriority(b) - rankingPriority(a) || b.evidenceScore - a.evidenceScore)
-    .slice(0, Math.max(count, 1));
+    .sort((a, b) => b.score - a.score || rankingPriority(b) - rankingPriority(a) || b.evidenceScore - a.evidenceScore);
+  const seenSchools = new Set();
+  const ranked = (count === 2 || count === 10 ? rankedPrograms.filter(({program}) => {
+    const school = normalizeText(program.university);
+    if (!school || seenSchools.has(school)) return false;
+    seenSchools.add(school);
+    return true;
+  }) : rankedPrograms).slice(0, count);
 
   const target = cleanText(profile.targetField || profile.major || "当前申请方向");
   const warnings = [];

@@ -4,6 +4,7 @@ const progress = require("../../utils/progress");
 const experience = require("../../utils/experience");
 const formExit = require("../../utils/form-exit");
 const birth = require("../../utils/birth");
+const { letterPreview, cvTimelineError } = require("../../utils/document-offer");
 
 const FORM_KEY_PREFIX = "liude_user_tool_form";
 const TOOL_SCHEMA_VERSION = "20261006-structured-birth-v9";
@@ -29,7 +30,7 @@ const TOOL_DEFS = [
            { key: "phone", label: "联系电话", placeholder: "含国家/地区区号，例如 +86", required: true },
            { key: "currentCity", label: "现居城市", placeholder: "例如：杭州 / Hangzhou", required: true },
            { key: "schoolMajor", label: "就读大学、专业、时间、均分", placeholder: "例如：XX大学，服装设计与工程，2020-2024，均分82", required: true },
-           { key: "applicationLevel", label: "申请层次", placeholder: "本科或硕士", required: true },
+           { key: "applicationLevel", label: "申请层次", type: "degree", placeholder: "选择本科或硕士", required: true },
            { key: "targetProgram", label: "目标学校和专业", placeholder: "还没确定可以写目标方向，例如德国服装/纺织/时尚管理硕士", required: true },
         ]
       },
@@ -383,8 +384,9 @@ function buildDraft(toolKey, form, language = "de") {
   return buildMotivationDraft(form, language);
 }
 
-function buildPreviewDraft(draft, allowed, language = "de") {
+function buildPreviewDraft(draft, allowed, language = "de", toolKey = "") {
   if (!draft || allowed) return draft || "";
+  if (toolKey === "motivation") return letterPreview(draft, language);
   const previewLength = Math.max(Math.ceil(draft.length / 5), 180);
   const ending =
     language === "en"
@@ -573,7 +575,7 @@ Page({
     })).filter(section => section.fields.length);
     const totalFields = flattenFields(activeSections).length;
     const filledCount = countFilled(activeSections);
-    const displayDraft = buildPreviewDraft(draft, this.data.materialAccessAllowed, outputLanguage);
+    const displayDraft = buildPreviewDraft(draft, this.data.materialAccessAllowed, outputLanguage, activeTool.key);
     const languageReviewMessage = hasChineseInput(form)
       ? "可使用中文填写。经确认后由小程序后台翻译成所选语言，动机信长回答会按页数选用部分原文句子；请老师核对全部事实及专有名词。"
       : "当前填写内容会按所选语言生成；正式提交前仍需核对专有名词、项目要求和全部事实。";
@@ -607,6 +609,12 @@ Page({
     }
     this.refresh(this.data.activeTool, form, "");
     this.persistCurrent(form, "");
+  },
+  selectApplicationLevel(event){
+    const value=["本科","硕士"][Number(event.detail.value)];
+    if(!value)return;
+    require("../../utils/profile").saveLocal({applicationLevel:value,targetDegree:value});
+    this.updateField({currentTarget:{dataset:{key:"applicationLevel"}},detail:{value}});
   },
 
   persistCurrent(form = this.data.form, draft = this.data.draft) {
@@ -651,6 +659,8 @@ Page({
       }
       const errors = experience.validate(this.data.experienceData, new Date(), { ignoreGaps: true });
       if (errors.length) { wx.showModal({ title: "请核对经历时间", content: errors.join("\n"), showCancel: false }); return false; }
+      const timelineError = cvTimelineError(this.data.form);
+      if (timelineError) { wx.showModal({ title: "请补全简历时间线", content: timelineError, showCancel: false }); return false; }
     }
     const missing = missingRequired(this.data.activeTool, this.data.form);
     if (missing.length) {
@@ -673,6 +683,7 @@ Page({
     const initial = await api
       .generateMaterialDraft({
         toolKey: this.data.activeTool.key,
+        cvTimelinePolicy: 1,
         language: this.data.outputLanguage,
         form: this.data.form,
         documentTranslationConsent: true,
@@ -748,7 +759,7 @@ Page({
     wx.showLoading({ title: "生成中", mask: true });
     this.requestForeignDraft()
       .then((draft) => {
-        const data = buildPreviewDraft(draft, this.data.materialAccessAllowed, this.data.outputLanguage);
+        const data = buildPreviewDraft(draft, this.data.materialAccessAllowed, this.data.outputLanguage, this.data.activeTool.key);
         return new Promise((resolve, reject) => wx.setClipboardData({ data, success: resolve, fail: reject }));
       })
       .then(() => {
@@ -793,6 +804,7 @@ Page({
         api.exportDocumentWord({
           kind: "draft",
           toolKey: this.data.activeTool.key,
+          cvTimelinePolicy: 1,
           language: this.data.outputLanguage,
           title: buildDocumentTitle(this.data.activeTool.key, this.data.outputLanguage),
           fileName: `${fileBase}.docx`,
@@ -807,7 +819,7 @@ Page({
           if (result.preview) {
             wx.showModal({
               title: "已导出付费前预览",
-              content: "Word 仅包含完整内容前 20%。开通后可导出完整版本。",
+              content: "Word 仅包含预览内容。开通后可导出完整版本。",
               showCancel: false
             });
           }
@@ -826,6 +838,7 @@ Page({
         api.exportDocumentPdf({
           kind: "draft",
           toolKey: this.data.activeTool.key,
+          cvTimelinePolicy: 1,
           language: this.data.outputLanguage,
           title: buildDocumentTitle(this.data.activeTool.key, this.data.outputLanguage),
           fileName: `${fileBase}-watermark.pdf`,
@@ -840,7 +853,7 @@ Page({
           if (result.preview) {
             wx.showModal({
               title: "已导出付费前预览",
-              content: "PDF 已加水印，并仅包含完整内容前 20%。开通后可导出完整水印版。",
+              content: "PDF 已加水印，仅包含预览内容。开通后可导出完整水印版。",
               showCancel: false
             });
           }

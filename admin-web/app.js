@@ -148,11 +148,26 @@
 
   async function loadPayments() {
     const services=await api('/api/mp/admin/service-orders');
+    const target=orderFromHash();
     const labels={AWAITING_PAYMENT:'未付款',PAID:'已付款，待处理',REVIEWING:'老师核对中',NEEDS_INFO:'待学生补充',DELIVERED:'已交付',REFUND_REQUESTED:'退款申请待处理'};
-    $('serviceOrdersList').innerHTML=(services.records||[]).map(order=>{
-      const transitions={PAID:['REVIEWING','REFUND_REQUESTED'],REVIEWING:['NEEDS_INFO','DELIVERED','REFUND_REQUESTED'],NEEDS_INFO:['REVIEWING','REFUND_REQUESTED'],DELIVERED:['REVIEWING','REFUND_REQUESTED']}[order.status]||[];
-      return `<article class="card"><h3>${escapeHtml(order.title)} · ¥${(order.amountFen/100).toFixed(2)}</h3><p>${escapeHtml(labels[order.status]||order.status)}</p><p class="fine-print">订单 ${escapeHtml(order.id)} · 账号 ${escapeHtml(order.owner)}</p><details><summary>查看学生授权资料</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(JSON.stringify(order.snapshot,null,2))}</pre></details><p>${escapeHtml(order.teacherNote||'')}</p>${transitions.length?`<label>处理状态<select class="service-status">${transitions.map(s=>`<option value="${s}">${labels[s]}</option>`).join('')}</select></label><label>处理说明 / 交付内容<textarea class="service-note" maxlength="4000"></textarea></label><button class="service-update" data-id="${escapeHtml(order.id)}" data-revision="${order.revision}">保存处理结果</button>`:''}</article>`;
+    const priority={PAID:0,REVIEWING:1,NEEDS_INFO:2,DELIVERED:3,REFUND_REQUESTED:4,AWAITING_PAYMENT:5};
+    const records=(services.records||[]).slice().sort((a,b)=>Number(b.id===target)-Number(a.id===target)||(priority[a.status]??9)-(priority[b.status]??9)||String(b.createdAt).localeCompare(String(a.createdAt)));
+    $('serviceOrdersList').innerHTML=records.map(order=>{
+      const review=['motivation_review','cv_review'].includes(order.productId);
+      const draftState={READY:'可下载',NEEDS_GENERATION:'尚无完整稿',GENERATING:'正在生成，请稍后刷新',FAILED:'生成未完成，请重试',MISSING:'缺少表单，请联系学生补充'}[order.draftState];
+      const workOrder=review&&['PAID','REVIEWING','NEEDS_INFO','DELIVERED'].includes(order.status);
+      const canGenerate=['NEEDS_GENERATION','FAILED'].includes(order.draftState)&&order.status!=='DELIVERED';
+      const draft=workOrder?`<p><strong>自动初稿：</strong>${draftState||'未准备'}</p>${order.draftState==='READY'?'<button class="review-draft-download">下载可编辑初稿 Word</button>':canGenerate?'<button class="review-draft-generate">生成完整初稿</button>':''}`:'';
+      const reminder=order.reviewReminder;
+      const reminderState={SENT:'已发送',PENDING:'等待发送',SENDING:'发送中',RETRYING:'失败后等待重试',FAILED:'发送失败'}[reminder?.state];
+      const reminderConfigured=order.testMode?services.testReviewRemindersConfigured:services.reviewRemindersConfigured;
+      const alert=reminder?`<p class="fine-print">${order.testMode?'测试群提醒':'文书群提醒'}：${reminder.state!=='SENT'&&!reminderConfigured?'机器人尚未配置':reminderState}${reminder.state==='FAILED'&&reminderConfigured?' <button class="review-reminder-retry">重新发送提醒</button>':''}</p>`:'';
+      const transitions=({PAID:['REVIEWING','REFUND_REQUESTED'],REVIEWING:['NEEDS_INFO','DELIVERED','REFUND_REQUESTED'],NEEDS_INFO:['REVIEWING','REFUND_REQUESTED'],DELIVERED:['REVIEWING','REFUND_REQUESTED']}[order.status]||[]).filter(status=>!review||status!=='DELIVERED');
+      const contact=review && ['PAID','REVIEWING','NEEDS_INFO'].includes(order.status) ? order.reviewContact ? '<p>已向学生发出站内联系，请在客服消息中继续沟通。</p>' : `<p><strong>待办：主动联系学生</strong></p><label>站内留言<textarea class="review-message" maxlength="800">你好，我是留德小栈文书老师。已收到你的订单，我会核对文书。请回复确认目标高校、专业及最晚提交日期；如有学校的最新文书要求，也请告诉我。</textarea></label><button class="review-contact">发送给本订单学生</button>` : '';
+      const delivery=review && order.status==='REVIEWING' ? `<fieldset><legend>交付带标注的人工核对版</legend><label>PDF（最多 8 MB）<input type="file" class="review-file" accept=".pdf,application/pdf"></label><label>核对说明（学生可见）<textarea class="review-note" maxlength="600" placeholder="本次核对内容、仍需学生确认的事实和提交要求"></textarea></label><label><input type="checkbox" class="review-marked">已完成人工核对，并在文件内标注核对状态</label><button class="review-deliver" ${order.reviewContact?'':'disabled'}>上传并交付</button></fieldset>` : '';
+      return `<article class="card${order.id===target?' focused-order':''}" data-order="${escapeHtml(order.id)}" data-revision="${order.revision}"><h3>${order.testMode?'【内部模拟 · 未扣款】':''}${escapeHtml(order.title)} · ¥${(order.amountFen/100).toFixed(2)}</h3><p>${escapeHtml(labels[order.status]||order.status)}</p><p class="fine-print">订单 ${escapeHtml(order.id)} · 账号 ${escapeHtml(order.owner)}</p><details><summary>查看学生授权资料</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(JSON.stringify(order.snapshot,null,2))}</pre></details><p>${escapeHtml(order.teacherNote||'')}</p>${alert}${draft}${contact}${delivery}${order.delivery&&order.status==='DELIVERED'?'<p>已交付：'+escapeHtml(order.delivery.label)+'</p>':''}${transitions.length?`<label>处理状态<select class="service-status">${transitions.map(s=>`<option value="${s}">${labels[s]}</option>`).join('')}</select></label><label>处理说明 / 交付内容<textarea class="service-note" maxlength="4000"></textarea></label><button class="service-update" data-id="${escapeHtml(order.id)}" data-revision="${order.revision}">保存处理结果</button>`:''}</article>`;
     }).join('')||'<p>暂无服务订单。</p>';
+    if(target)$('serviceOrdersList').querySelector('.focused-order')?.scrollIntoView({block:'start'});
     const payload = await api("/api/mp/admin/payment-orders");
     const statusLabels = { PAID: "已支付", PENDING: "待确认", CREATED: "创建中", CREATE_FAILED: "创建失败" };
     $("paymentsList").innerHTML = (payload.records || []).map((item) => `<article class="card"><div class="card-head"><h3>${escapeHtml(item.productTitle || item.productId || "支付订单")}</h3><span class="badge">${escapeHtml(statusLabels[item.status] || item.status || "未知")}</span></div><p class="meta">金额：${escapeHtml(item.priceText || "-")} · 用户标识：${escapeHtml(item.storageKey || "-")}</p><p class="meta">商户订单号：${escapeHtml(item.outTradeNo || "-")}</p><p class="meta">创建：${escapeHtml(item.createdAt || "-")}${item.paidAt ? ` · 支付：${escapeHtml(item.paidAt)}` : ""}</p></article>`).join("") || '<p class="meta">暂无支付订单。</p>';
@@ -358,7 +373,7 @@
     state.role = session.role;
     sessionStorage.setItem("liude_admin_token", state.token);
     showApp(true);
-    const resource = location.hash === "#catalog" ? "catalog" : "courses";
+    const resource = location.hash === "#catalog" ? "catalog" : orderFromHash() ? "payments" : "courses";
     document.querySelectorAll(".view").forEach(item => item.classList.add("hidden"));
     document.querySelectorAll(".tab").forEach(item => item.classList.toggle("active", item.dataset.tab === resource));
     $(`${resource}View`).classList.remove("hidden");
@@ -378,6 +393,13 @@
       $("loginMessage").textContent = "令牌无效或后台未启用。";
     }
   }
+  function orderFromHash(){
+    return location.hash.match(/^#payments\/(svc_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/)?.[1]||"";
+  }
+  window.addEventListener("hashchange",()=>{
+    if(!state.role||!state.token||!orderFromHash())return;
+    document.querySelector('.tab[data-tab="payments"]').click();
+  });
 
   function logout() {
     state.token = "";
@@ -391,7 +413,7 @@
     const payload = await api("/api/mp/admin/posts"); state.posts = payload.records || [];
     $("postsList").innerHTML = state.posts.map((post) => {
       const actions = post.status === "draft" ? [["submit","提交审核"]] : post.status === "pending" ? [["approve","审核发布"],["reject","退回草稿"]] : [["unpublish","下架"]];
-      return `<article class="card"><h3>${escapeHtml(post.title)}</h3><p>${escapeHtml({draft:"草稿",pending:"待审核",published:"已发布"}[post.status])}</p><p class="meta post-content">${escapeHtml(post.content)}</p><p class="meta">${escapeHtml(post.sourceUrl)}</p><button data-id="${escapeHtml(post.id)}" data-post-action="edit">编辑</button>${actions.map(([action,label]) => `<button data-id="${escapeHtml(post.id)}" data-post-action="${action}">${label}</button>`).join("")}</article>`;
+      return `<article class="card"><h3>${post.origin==='student'?'学生投稿 · ':''}${escapeHtml(post.title)}</h3><p>${escapeHtml({draft:"草稿",pending:"待审核",published:"已发布"}[post.status])}</p><p class="meta post-content">${escapeHtml(post.content)}</p><p class="meta">${escapeHtml(post.sourceUrl)}</p><button data-id="${escapeHtml(post.id)}" data-post-action="edit">编辑</button>${actions.map(([action,label]) => `<button data-id="${escapeHtml(post.id)}" data-post-action="${action}">${label}</button>`).join("")}</article>`;
     }).join("") || "<p>暂无资讯。请先新建草稿。</p>";
   }
   async function actOnPost(id, action) {
@@ -434,6 +456,47 @@
   $("courseVideoUrl").addEventListener("input", () => setVideoStatus({}));
   $("courseForm").addEventListener("submit", (event) => saveCourse(event).catch((error) => setMessage(error.message)));
   document.addEventListener("click", (event) => {
+    const draftButton=event.target.closest('.review-draft-download,.review-draft-generate,.review-reminder-retry');
+    if(draftButton){
+      const id=draftButton.closest('article').dataset.order;
+      draftButton.disabled=true;
+      (async()=>{
+        if(draftButton.classList.contains('review-draft-download')){
+          const res=await fetch('/api/mp/admin/service-orders/draft?id='+encodeURIComponent(id),{headers:{Authorization:`Bearer ${state.token}`}});
+          if(!res.ok){const data=await res.json().catch(()=>({}));throw new Error(data.error||'暂无法下载初稿');}
+          const url=URL.createObjectURL(await res.blob());
+          const link=document.createElement('a');link.href=url;link.download='文书初稿-待人工核对.docx';
+          document.body.append(link);link.click();link.remove();
+          setTimeout(()=>URL.revokeObjectURL(url),60000);
+          setMessage('已下载初稿，请在 Word 中编辑。',true);
+        }else{
+          const path=draftButton.classList.contains('review-draft-generate')?'/draft':'/reminder/retry';
+          await api('/api/mp/admin/service-orders'+path,{method:'POST',body:JSON.stringify({id})});
+          await loadPayments();
+          setMessage(path==='/draft'?'已排队生成，请稍后刷新。':'已加入提醒队列。',true);
+        }
+      })().catch(error=>setMessage(error.message)).finally(()=>{draftButton.disabled=false;});
+      return;
+    }
+    const reviewButton=event.target.closest('.review-contact,.review-deliver');
+    if(reviewButton){
+      const card=reviewButton.closest('article'),id=card.dataset.order,revision=Number(card.dataset.revision);
+      reviewButton.disabled=true;
+      (async()=>{
+        if(reviewButton.classList.contains('review-contact')){
+          const message=card.querySelector('.review-message').value.trim();
+          if(!message)throw new Error('请填写联系学生的留言。');
+          await api('/api/mp/admin/service-orders/contact',{method:'POST',body:JSON.stringify({id,revision,message})});
+        }else{
+          const file=card.querySelector('.review-file').files[0],note=card.querySelector('.review-note').value.trim();
+          if(!file || !note || !card.querySelector('.review-marked').checked)throw new Error('请选择 PDF、填写核对说明并确认文件已标注。');
+          const result=await api('/api/mp/admin/service-orders/deliver?'+new URLSearchParams({id,revision}),{method:'POST',headers:{'Content-Type':'application/pdf','X-Review-Note':encodeURIComponent(note),'X-Review-Marked':'yes'},body:file});
+          if(!result.noticeSent){await loadPayments();setMessage('文件已交付，但站内提醒未保存。请主动提醒学生查看订单。');return;}
+        }
+        await loadPayments();setMessage('文书订单已更新。',true);
+      })().catch(error=>setMessage(error.message)).finally(()=>{reviewButton.disabled=false;});
+      return;
+    }
     const serviceButton=event.target.closest('.service-update');
     if(serviceButton){const card=serviceButton.closest('article');serviceButton.disabled=true;api('/api/mp/admin/service-orders',{method:'POST',body:JSON.stringify({id:serviceButton.dataset.id,revision:Number(serviceButton.dataset.revision),status:card.querySelector('.service-status').value,note:card.querySelector('.service-note').value})}).then(loadPayments).catch(error=>setMessage(error.message)).finally(()=>{serviceButton.disabled=false;});return;}
     const tab = event.target.closest(".tab");

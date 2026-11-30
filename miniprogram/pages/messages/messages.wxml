@@ -1,7 +1,8 @@
 <view class="screen-page messages-page">
   <view class="hero">
     <text class="hero-tag">人工咨询</text>
-    <text class="hero-title">留德小栈客服</text>
+    <text class="hero-title">{{afterSales ? '售后服务' : '留德小栈客服'}}</text>
+    <block wx:if="{{afterSales}}"><text>售后留言由老师在原客服会话中回复，也可以添加傅圣恩老师的企业微信。</text><image style="width:100%;height:280rpx" mode="aspectFit" show-menu-by-longpress="true" bindtap="viewContact" src="{{contactCard}}"/></block>
     <text class="hero-summary">直接在对话框中留言，老师可在小程序或电脑后台查看并回复。</text>
   </view>
 
@@ -39,6 +40,7 @@
         <view class="message-bubble">
           <text class="message-sender">{{item.senderLabel}}</text>
           <text class="message-content">{{item.content}}</text>
+          <button wx:if="{{item.reviewOrderId}}" size="mini" bindtap="openReviewedOrder" data-order="{{item.reviewOrderId}}">查看并下载核对版</button>
           <text class="message-time">{{item.timeText}}</text>
         </view>
       </view>

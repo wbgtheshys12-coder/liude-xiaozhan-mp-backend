@@ -92,6 +92,18 @@ Page({
   switchTab(event) {
     this.setTab(event.currentTarget.dataset.key);
   },
+  toggleCompose(){if(api.ensureLogin()) this.setData({composing:!this.data.composing});},
+  changePost(e){this.setData({[e.currentTarget.dataset.field]:e.detail.value});},
+  async submitPost(){
+    if(this.data.posting || !api.ensureLogin()) return;
+    this.setData({posting:true});
+    try {
+      await api.submitStudentPost(this.data.postTitle||"",this.data.postBody||"");
+      this.setData({composing:false,postTitle:"",postBody:""});
+      wx.showModal({title:"已提交审核",content:"审核通过后，帖子会出现在资讯列表中。",showCancel:false});
+    } catch(e){wx.showModal({title:"投稿未完成",content:e.message||"请稍后重试",showCancel:false});}
+    finally{this.setData({posting:false});}
+  },
 
   openPost(event) { this.setData({ selectedPost: this.data.posts.find((post) => post.id === event.currentTarget.dataset.id) }); },
   closePost() { this.setData({ selectedPost: null }); },

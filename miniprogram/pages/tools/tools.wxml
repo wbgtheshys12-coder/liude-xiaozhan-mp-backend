@@ -70,6 +70,7 @@
             maxlength="{{-1}}"
           ></auto-textarea>
           <picker wx:elif="{{field.type == 'date'}}" mode="date" start="1900-01-01" end="{{birthDateMax}}" value="{{field.value}}" data-key="{{field.key}}" bindchange="updateField"><view class="form-input">{{field.value || field.placeholder}}</view></picker>
+          <picker wx:elif="{{field.type == 'degree'}}" range="{{['本科','硕士']}}" value="{{field.value == '硕士' ? 1 : 0}}" bindchange="selectApplicationLevel"><view class="form-input">{{field.value || field.placeholder}}</view></picker>
           <input placeholder-class="input-placeholder"
             wx:else
             class="form-input"
@@ -92,7 +93,7 @@
   <view class="action-card">
     <view class="action-heading">
       <text class="action-title">生成与导出</text>
-      <text class="action-badge">德语 / 英语初稿免费</text>
+      <text class="action-badge">{{materialAccessAllowed ? '德语 / 英语初稿免费' : activeTool.key == 'motivation' ? '可先预览正文首段' : '文书服务'}}</text>
     </view>
     <checkbox-group class="translation-consent" bindchange="onTranslationConsentChange">
       <label class="translation-consent-label">
@@ -104,9 +105,10 @@
     <button class="primary-button" loading="{{generatingDraft}}" disabled="{{generatingDraft}}" bindtap="generateDraft">{{generatingDraft ? '生成中' : activeTool.actionLabel}}</button>
     <view class="action-divider"></view>
     <text class="action-subtitle">结构初稿文件（须核对翻译）</text>
-    <button class="secondary-button" bindtap="exportWord">{{activeTool.wordExportLabel}}</button>
-    <button class="secondary-button" bindtap="exportPdf">{{activeTool.pdfExportLabel}}</button>
-    <text class="action-note">Word 可继续编辑；PDF 带留德小栈水印并嵌入字体。两种格式使用同一份翻译初稿，须由老师核对。页数限制适用于 PDF；Word 在不同编辑器中可能重新分页。</text>
+    <button class="secondary-button" bindtap="exportWord">{{materialAccessAllowed ? activeTool.wordExportLabel : '导出 Word 预览'}}</button>
+    <button class="secondary-button" bindtap="exportPdf">{{materialAccessAllowed ? activeTool.pdfExportLabel : '导出 PDF 预览（水印）'}}</button>
+    <text class="action-note">Word 可继续编辑；PDF 带留德小栈水印并嵌入字体。请先按目标高校官网当期的格式、内容与页数要求核对，初稿不是高校官方文书。页数限制适用于 PDF；Word 在不同编辑器中可能重新分页。</text>
+    <text wx:if="{{activeTool.key == 'cv'}}" class="action-note">简历的教育及工作经历需注明起止年月。有空档请在“时间空档说明”中逐行填写起止年月与真实情况，核对通过后再生成。</text>
     <view class="action-divider"></view>
     <text class="action-subtitle">填写内容</text>
     <button class="secondary-button" bindtap="exportQuestionnairePdf">导出填写内容 PDF（水印）</button>

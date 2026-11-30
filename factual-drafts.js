@@ -26,6 +26,37 @@ const LABELS = {
   skills: ["KENNTNISSE, ZERTIFIKATE UND INTERESSEN", "SKILLS, CERTIFICATES AND INTERESTS"],
   gapExplanation: ["ERLÄUTERUNG DER ZEITRÄUME", "EXPLANATION OF TIMELINE GAPS"]
 };
+// Organise, don't invent: each paragraph groups related facts and introduces only its topic.
+const LETTER_GROUPS = [
+  { keys: ["schoolMajor","relevantCourses","projectsInternships"], anchor: [
+    (course,practice)=>course&&practice?"Zu meiner fachlichen Vorbereitung gehören Lehrveranstaltungen sowie Projekte oder praktische Erfahrungen.":course?"Für meine Bewerbung ist mein bisheriger fachlicher Werdegang relevant.":practice?"Zu meinem bisherigen Werdegang gehören auch fachbezogene Erfahrungen.":"",
+    (course,practice)=>course&&practice?"My academic preparation includes both coursework and experience beyond individual classes.":course?"My previous studies provide the academic context for this application.":practice?"My preparation also includes experience beyond my classes.":""
+  ]},
+  { keys: ["germanyOrigin","germanEducationUnderstanding"], anchor: ["Bei der Wahl des Studienorts habe ich mich auch mit dem Studium in Deutschland beschäftigt.","In considering where to pursue my next degree, I looked at what studying in Germany would offer."] },
+  { keys: ["germanyMajorUnderstanding","interestedDirections","furtherStudyPlan"], anchor: ["Für das angestrebte Studium habe ich konkrete fachliche Schwerpunkte im Blick.","I have specific academic priorities for the next stage of my studies."] },
+  { keys: ["careerPlan"], anchor: ["", ""] }
+];
+function formatLetterParagraphs(value, de) {
+  const seen=new Set(), segmenter=typeof Intl.Segmenter==="function"?new Intl.Segmenter(de?"de":"en",{granularity:"sentence"}):null;
+  const fingerprint=text=>text.normalize("NFKC").toLocaleLowerCase().replace(/[^\p{L}\p{N}]/gu,"");
+  function sentences(text) {
+    const rows=text.split(/\r?\n/).map(row=>row.replace(/^\s*[-•]\s+/,"").trim())
+      .filter(row=>row && !/^(?:n\/?a|none|not applicable|keine?|nicht zutreffend)[.!。]?$/i.test(row));
+    return rows.flatMap(row=>segmenter?[...segmenter.segment(row)].map(part=>part.segment.trim()):row.split(/(?<=[.!?])\s+/))
+      .filter(sentence=>{const key=fingerprint(sentence);if(!key||seen.has(key))return false;seen.add(key);return true;})
+      .map(sentence=>/[.!?…\]]$/.test(sentence)?sentence:sentence.replace(/[,:;]+$/,"")+".");
+  }
+  return LETTER_GROUPS.flatMap(group=>{
+    const parts=group.keys.map(key=>sentences(value(key)));
+    const content=parts.flat();
+    if(!content.length)return [];
+    // Keep single-topic answers in the student's voice; transitions introduce grouped evidence only.
+    const anchor=group.anchor[de?0:1];
+    const intro=parts.filter(part=>part.length).length>1 && !content.some(s=>s.startsWith("[")) ?
+      typeof anchor==="function"?anchor(parts[1].length,parts[2].length):anchor : "";
+    return [[intro,...content].filter(Boolean).join(" ")];
+  });
+}
 function createFactualDraft(form, language, toolKey, generatedAt, options = {}) {
   const de = language === "de", warnings = [];
   const label = (key) => LABELS[key]?.[de ? 0 : 1] || key;
@@ -54,7 +85,7 @@ function createFactualDraft(form, language, toolKey, generatedAt, options = {}) 
     for (const key of ["education", "schooling", "exchange", "tests", "professionalExperience", "researchProjects", "publications", "honors", "activities", "skills", "gapExplanation"]) { const fact = value(key); if (fact) lines.push("", label(key), fact); }
   } else {
     lines = [de ? "MOTIVATIONSSCHREIBEN" : "MOTIVATION LETTER", `${de ? "Erstellt am" : "Generated"}: ${generatedAt}`, notice, "", ...personal, "", `${de ? "Bewerbung" : "Application"}: ${value("targetProgram", true) || (de ? "[Ziel ergänzen]" : "[Add target]")}`, "", de ? "Sehr geehrte Damen und Herren," : "Dear Admissions Committee,", ""];
-    for (const key of ["schoolMajor", "germanyOrigin", "germanyMajorUnderstanding", "germanEducationUnderstanding", "interestedDirections", "relevantCourses", "projectsInternships", "furtherStudyPlan", "careerPlan"]) { const fact = value(key); if (fact) lines.push(fact, ""); }
+    for (const paragraph of formatLetterParagraphs(value,de)) lines.push(paragraph, "");
     lines.push(de ? "Mit freundlichen Grüßen" : "Yours faithfully,", name);
   }
   const sourceReview = [...new Set(warnings)].map(key => ({ key, label: label(key), original: String(form[key] || "").trim() }));

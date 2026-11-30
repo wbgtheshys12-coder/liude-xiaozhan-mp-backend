@@ -17,7 +17,8 @@ process.env.MP_DATA_DIR = testDataDir;
 process.env.MP_OPEN_LOGIN = "true";
 process.env.MP_ALLOW_DEV_LOGIN = "true";
 process.env.MP_DEV_OPENID = "payment-test-openid";
-process.env.MP_ADMIN_OPENIDS_JSON = JSON.stringify(["payment-test-openid"]);
+process.env.MP_ADMIN_OPENIDS_JSON = "[]";
+process.env.MP_ADMIN_WEB_TOKEN = "synthetic-payment-web-admin";
 process.env.MP_MEDIA_SIGNING_SECRET = "payment-test-session-secret";
 process.env.MP_DOCUMENT_DOWNLOAD_FREE = "false";
 process.env.MP_PAYMENT_ENABLED = "true";
@@ -177,7 +178,7 @@ test("payment readiness, JSAPI order, signed callback and entitlement binding", 
   assert.equal(materialAccess.payload.allowed, true);
   assert.equal(materialAccess.payload.freeDuringLaunch, false);
 
-  const adminOrders = await requestJson("/api/mp/admin/payment-orders", { token });
+  const adminOrders = await requestJson("/api/mp/admin/payment-orders", { token: "synthetic-payment-web-admin" });
   assert.equal(adminOrders.response.status, 200);
   assert.equal(adminOrders.payload.records[0].status, "PAID");
   assert.equal(JSON.stringify(adminOrders.payload).includes("payment-test-openid"), false);

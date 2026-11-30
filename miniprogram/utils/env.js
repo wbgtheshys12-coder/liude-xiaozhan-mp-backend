@@ -2,7 +2,7 @@
   APP_MODE: "user",
   APP_NAME: "留德小栈用户版",
   API_BASE_URL: "https://liude-xiaozhan-mp-backend.onrender.com",
-  FREE_RECOMMENDATION_COUNTS: [1, 3, 6],
+  FREE_RECOMMENDATION_COUNTS: [2],
   FEATURES: {
     demoCases: false,
     paidRecommendationCount: true,

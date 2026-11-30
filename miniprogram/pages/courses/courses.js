@@ -18,6 +18,7 @@ function normalizeCourse(item) {
 }
 
 Page({
+  viewInstitutionCard(){wx.previewImage({urls:[require("../../utils/env").API_BASE_URL+"/api/mp/public/cctalk-card.jpg"]});},
   data: {
     loading: true,
     courses: [],

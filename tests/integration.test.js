@@ -483,6 +483,18 @@ test("user, booking, transcript, recommendation, course, upload, Word and PDF fl
     majorOnlyRecommendation.payload.recommendations.slice(0, 3).map((item) => item.program).join(" "),
     /Computer|Informatik|Data|Software/i
   );
+  const freeRecommendation = await requestJson("/api/mp/recommend", {
+    token: userToken,
+    body: { major: "机械工程", recommendationCount: "2" },
+  });
+  assert.equal(freeRecommendation.response.status, 200);
+  assert.equal(freeRecommendation.payload.recommendations.length, 2);
+  assert.equal(new Set(freeRecommendation.payload.recommendations.map(item => item.university)).size, 2);
+  const invalidCount = await requestJson("/api/mp/recommend", {
+    token: userToken,
+    body: { major: "机械工程", recommendationCount: 11 },
+  });
+  assert.equal(invalidCount.response.status, 400);
 
   const upload = await requestJson("/api/mp/material/upload", {
     token: userToken,

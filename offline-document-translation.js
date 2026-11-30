@@ -30,6 +30,7 @@ function selectMotivationSource(key, value, pageLimit) {
       if(courses.length>3) return `${match[1]}${courses.slice(0,3).join('、')}等课程。`;
     }
   }
+  if (pageLimit !== 1 && ['germanyOrigin','furtherStudyPlan','careerPlan'].includes(key)) return sentences.slice(0,2).join(' ');
   return sentences[0];
 }
 const fail = (message, statusCode=503) => Object.assign(new Error(message),{statusCode});
@@ -51,6 +52,7 @@ function createOfflineTranslator({env=process.env, spawnImpl=spawn}={}) {
       const value=String(inputForm?.[key]||'').trim();
       if(value.length>5000) throw fail('单项内容超过5000字。',400);
       if(value) original[key]=value;
+      if(body.toolKey==='motivation' && key==='projectsInternships' && /^(?:无|没有|暂无|无相关经历|none|n\/?a|keine)[。.!]?$/i.test(value)) continue;
       const selected=body.toolKey==='motivation' && !['schoolMajor','targetProgram'].includes(key)
         ? selectMotivationSource(key,value,Number(body.form?.pageLimit)===1?1:2) : value;
       if(selected) source[key]=selected;
@@ -90,7 +92,7 @@ function createOfflineTranslator({env=process.env, spawnImpl=spawn}={}) {
       }
       const factual=createFactualDraft({...translated,email:body.form.email,phone:body.form.phone},body.language,body.toolKey,new Date().toISOString().slice(0,10),{translated:true});
       const condensed=body.toolKey==='motivation' && Object.keys(original).some(key=>original[key]!==source[key]);
-      const result={ok:true,draft:factual.draft,source:'offline-mt-template-v1',language:body.language,toolKey:body.toolKey,foreignLanguageReady:true,translationComplete:true,teacherReviewRequired:true,sourceReview:Object.keys(source).map(key=>({key,original:original[key],selected:source[key],translation:translated[key]})),reviewMessage:condensed?'为符合所选页数，初稿只选用了部分原文句子；完整填写内容仍保留。机器译文未经老师核对，正式使用前请核对事实、术语、日期与取舍。':'免费机器翻译＋固定模板初稿，尚未经老师核对。专业术语、语法、日期、成绩及所有经历必须逐项核对，不可直接递交。'};
+      const result={ok:true,draft:factual.draft,source:'offline-mt-template-v1',language:body.language,toolKey:body.toolKey,foreignLanguageReady:true,translationComplete:true,teacherReviewRequired:true,sourceReview:Object.keys(source).map(key=>({key,original:original[key],selected:source[key],translation:translated[key]})),reviewMessage:condensed?'为符合所选页数，初稿选用了部分原文句子；完整填写内容仍保留。老师须核对事实、术语、日期与取舍。':'根据填写内容翻译并按主题组织，尚未经人工核对。不要直接递交。'};
       if(cache.size>=20) cache.delete(cache.keys().next().value);
       cache.set(cacheKey,{expires:Date.now()+1800000,result}); return result;
     } finally {busy=false;}

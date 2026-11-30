@@ -1,6 +1,7 @@
 <page-meta page-style="{{showBindDialog || showProfileDialog ? 'overflow:hidden;' : ''}}"></page-meta>
 <view class="screen-page me-page {{settingsClass}}">
   <view class="me-title">我的</view>
+  <navigator class="student-profile-card" url="/pages/messages/messages?channel=after_sales">售后服务 · 留言与联系傅老师 ›</navigator>
   <view wx:if="{{guest}}" class="student-profile-card"><text class="me-subtitle">院校、资讯和免费课程可以直接浏览。需要保存个人资料或联系老师时再登录，头像和昵称均为选填。</text><button class="primary-button" bindtap="guestLogin">自愿登录</button><button bindtap="guestHome">继续浏览首页</button></view>
   <block wx:if="{{!guest}}">
   <text class="me-subtitle">管理个人资料、服务记录和账户设置。</text>

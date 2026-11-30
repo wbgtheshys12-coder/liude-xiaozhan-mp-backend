@@ -1,1 +1,2 @@
-<web-view wx:if="{{liveUrl}}" src="{{liveUrl}}"></web-view>
+<web-view wx:if="{{liveUrl && !failed}}" src="{{liveUrl}}" binderror="loadFailed"></web-view>
+<view wx:if="{{failed}}" style="padding:40rpx"><text>当前微信环境未能打开 CCtalk 机构页。</text><button bindtap="copyInstitution">复制 CCtalk 机构网址</button></view>

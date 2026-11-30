@@ -24,9 +24,17 @@ test('teacher review, supplementary input and delivery follow revision-checked t
   service.update('staff',id,{revision:2,status:'REVIEWING',note:'核对高校要求'},true);
   service.update('staff',id,{revision:3,status:'NEEDS_INFO',note:'请确认毕业时间'},true);
   service.update('a',id,{revision:4,snapshot:{note:'已确认'}},false);
-  service.update('staff',id,{revision:5,status:'DELIVERED',note:'已完成人工核对'},true);
+  assert.throws(()=>service.update('staff',id,{revision:5,status:'DELIVERED',note:'已完成人工核对'},true),/必须上传/);
+  assert.throws(()=>service.readyToDeliver(id,5),/先主动联系/);
+  const sent=service.contact(id,5,'staff','请确认院校',(order,text)=>order.owner==='a'&&text==='请确认院校');
+  assert.ok(sent.reviewContact.sentAt);
+  const attachment={key:'private',size:200,filename:'核对版.pdf'};
+  assert.throws(()=>service.deliver(id,6,'staff',attachment,'核对完成',false),/确认文件/);
+  const delivered=service.deliver(id,6,'staff',attachment,'核对完成',true);
+  assert.equal(service.publicOrder(delivered).delivery.key,undefined);
+  assert.match(service.publicOrder(delivered).delivery.label,/人工核对/);
   assert.equal(service.list('a')[0].status,'DELIVERED');
-  assert.throws(()=>service.update('a',id,{revision:6,snapshot:{}},false));
+  assert.throws(()=>service.update('a',id,{revision:7,snapshot:{}},false));
 });
 test('failed persistence never reports a successfully created order',()=>{
   const broken=createServiceOrders({file:'',read:()=>[],write:()=>false});assert.throws(()=>broken.create('a',body),/保存失败/);
