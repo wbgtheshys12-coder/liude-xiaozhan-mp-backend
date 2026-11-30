@@ -12,17 +12,49 @@
   </view>
 
   <view class="panel payment-panel">
-    <view wx:if="{{serviceCatalog.visible}}" class="panel">
-      <text class="section-title">留学服务方案（{{serviceCatalog.internalTestCheckout ? '内部模拟付款' : serviceCatalog.enabled ? '企业支付宝网页付款' : '准备中，仅建单不扣款'}}）</text>
-      <text wx:if="{{serviceCatalog.internalTestCheckout}}" class="tip">模拟订单沿用学生端价格及审核流程，实付 ¥0，不调用支付宝。请使用虚构学生资料测试。</text>
+    <view wx:if="{{serviceCatalog.visible}}" class="panel service-options ui-surface">
+      <text class="section-title">留学服务方案</text>
+      <text class="account-mode {{serviceCatalog.internalTestCheckout ? 'test' : ''}}">{{serviceCatalog.internalTestCheckout ? '内部模拟付款 · 实付 ¥0' : serviceCatalog.enabled ? '企业支付宝网页付款' : '准备中 · 仅建单不扣款'}}</text>
+      <text wx:if="{{serviceCatalog.internalTestCheckout}}" class="tip">按正式标价体验下单和审核，不调用支付宝。请使用虚构资料。</text>
       <text class="tip">{{serviceCatalog.disclaimer}}</text>
       <textarea class="textarea" value="{{serviceNote}}" bindinput="editServiceNote" maxlength="4000" placeholder="目标高校、专业及文书要求；不要填写证件号码。已保存的个人资料将随本单提供给老师。" />
-      <view wx:for="{{serviceCatalog.plans}}" wx:key="id" class="product-card"><text class="product-title">{{item.title}} · {{item.priceText}}</text><text class="tip">{{item.scope}}</text><button data-id="{{item.id}}" disabled="{{serviceBusy}}" bindtap="reserveService">确认范围并建单（不扣款）</button></view>
+      <checkbox-group wx:if="{{serviceCatalog.contactReminderVersion && !serviceCatalog.internalTestCheckout}}" bindchange="changeContactReminderConsent">
+        <label class="tip">
+          <checkbox value="share" checked="{{contactReminderConsent}}" color="#1f58a7" />
+          <text>文书订单付款后，同意在内部文书群通知中展示姓名、电话、邮箱和申请概况（选填，不勾选也可下单）。</text>
+        </label>
+      </checkbox-group>
+      <view wx:for="{{serviceCatalog.plans}}" wx:key="id" class="product-card service-offer" id="offer-{{item.id}}">
+        <view class="service-order-head"><text class="product-title">{{item.title}}</text><text class="product-price">{{item.priceText}}</text></view>
+        <text class="tip">{{item.scope}}</text>
+        <button wx:if="{{item.checkoutEnabled}}" class="ui-secondary" hover-class="ui-pressed" data-id="{{item.id}}" disabled="{{serviceBusy}}" bindtap="reserveService">确认范围并建单</button>
+        <text wx:else class="tip">暂未开放下单，无需付款。</text>
+      </view>
     </view>
-    <view wx:if="{{serviceCatalog.visible || serviceOrders.length}}" class="panel">
-      <text class="section-title">我的服务订单</text>
-      <button bindtap="loadServices">刷新订单状态</button>
-      <view wx:for="{{serviceOrders}}" wx:key="id" class="order-card" id="service-{{item.id}}"><text>{{item.testMode ? '【内部测试】' : ''}}{{item.title}} · {{item.status == 'AWAITING_PAYMENT' ? '待付款' : item.status == 'PAID' ? (item.testMode ? '模拟付款成功，未扣款' : '已付款，待处理') : item.status == 'REVIEWING' ? '老师核对中' : item.status == 'NEEDS_INFO' ? '待补充资料' : item.status == 'DELIVERED' ? '已交付' : '退款申请待处理'}}</text><text class="tip">{{item.teacherNote || '尚无老师处理说明'}}</text><button wx:if="{{item.status == 'AWAITING_PAYMENT'}}" disabled="{{!item.checkoutEnabled || serviceBusy}}" data-id="{{item.id}}" bindtap="checkoutService">{{item.checkoutEnabled ? (item.testMode ? '付款（模拟）' : '获取支付宝付款链接') : '支付待开通'}}</button><button wx:if="{{(item.status == 'NEEDS_INFO' || item.status == 'AWAITING_PAYMENT') && item.productId != 'recommendation_10'}}" disabled="{{serviceBusy}}" data-id="{{item.id}}" bindtap="supplementService">同步上方说明及最新保存的文书资料</button><text wx:if="{{item.reviewContact}}" class="tip">文书老师已在小程序发出联系留言。</text><button wx:if="{{item.reviewContact}}" bindtap="openReviewMessages">查看老师留言</button><block wx:if="{{item.status == 'DELIVERED' && item.delivery}}"><text class="product-title">{{item.delivery.label}}</text><text class="tip">核对说明：{{item.delivery.note}}</text><button data-id="{{item.id}}" disabled="{{serviceBusy}}" bindtap="openReviewedFile">下载并打开核对版 PDF</button></block></view>
+    <view class="panel" id="service-orders">
+      <view class="service-order-head"><text class="section-title">我的服务订单</text><button class="orders-refresh" hover-class="ui-pressed" bindtap="loadServices">刷新状态</button></view>
+      <text wx:if="{{ordersLoading}}" class="tip">正在查询订单…</text>
+      <text wx:elif="{{ordersError}}" class="tip">订单暂未刷新，请重试。已有订单不会因此消失。</text>
+      <text wx:elif="{{!serviceOrders.length}}" class="tip">暂无订单。建单后可在这里查看付款、人工核对和交付状态。</text>
+      <view wx:for="{{serviceOrders}}" wx:key="id" class="order-card service-order" id="service-{{item.id}}">
+        <view class="service-order-head">
+          <text class="order-title">{{item.title}}</text>
+          <text wx:if="{{item.testMode}}" class="account-mode test">内部测试</text>
+        </view>
+        <text class="service-state {{item.status == 'DELIVERED' ? 'complete' : ''}}">{{item.status == 'AWAITING_PAYMENT' ? '待付款' : item.status == 'PAID' ? (item.testMode ? '模拟付款成功，未扣款' : '已付款，待处理') : item.status == 'REVIEWING' ? '老师核对中' : item.status == 'NEEDS_INFO' ? '待补充资料' : item.status == 'DELIVERED' ? '已交付' : '退款申请待处理'}}</text>
+        <text class="tip">{{item.testMode ? '参考标价：' + item.priceText + ' · 不扣款' : '订单金额：' + item.priceText}}</text>
+        <text wx:if="{{item.teacherNote}}" class="tip">{{item.teacherNote}}</text>
+        <view class="service-order-actions">
+          <button wx:if="{{item.status == 'AWAITING_PAYMENT'}}" class="ui-cta" hover-class="ui-pressed" disabled="{{!item.checkoutEnabled || serviceBusy}}" data-id="{{item.id}}" bindtap="checkoutService">{{item.checkoutEnabled ? (item.testMode ? '付款（模拟）' : '获取支付宝付款链接') : '支付待开通'}}</button>
+          <button wx:if="{{(item.status == 'NEEDS_INFO' || item.status == 'AWAITING_PAYMENT') && item.productId != 'recommendation_10'}}" class="ui-secondary" hover-class="ui-pressed" disabled="{{serviceBusy}}" data-id="{{item.id}}" bindtap="supplementService">同步最新文书资料</button>
+          <button wx:if="{{item.status == 'PAID' || item.status == 'REVIEWING' || item.status == 'NEEDS_INFO' || item.status == 'DELIVERED'}}" class="ui-secondary" hover-class="ui-pressed" disabled="{{serviceBusy}}" data-id="{{item.id}}" bindtap="shareLatestRecommendation">{{item.recommendationSharedAt ? '更新已同步的院校推荐' : '同步最近院校推荐'}}</button>
+          <block wx:if="{{item.status == 'DELIVERED' && item.delivery}}">
+            <view class="reviewed-note"><text class="product-title">{{item.delivery.label}}</text><text class="tip">核对说明：{{item.delivery.note}}</text></view>
+            <button class="ui-cta" hover-class="ui-pressed" data-id="{{item.id}}" disabled="{{serviceBusy}}" bindtap="openReviewedFile">下载核对版 PDF</button>
+          </block>
+          <button wx:if="{{item.reviewContact}}" class="ui-secondary" hover-class="ui-pressed" bindtap="openReviewMessages">查看老师留言</button>
+        </view>
+      </view>
     </view>
     <block wx:if="{{!serviceCatalog.internalTestCheckout}}">
     <view class="status-row">

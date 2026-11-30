@@ -191,7 +191,10 @@ function previewTranscript(payload) {
 }
 
 function checkMaterialAccess() {
-  return request({ url: "/api/mp/material-access" });
+  return request({ url: "/api/mp/material-access" }).catch(error => {
+    if (error.statusCode === 402 && error.payload?.feature === "materialAssistant" && error.payload?.paymentRequired === true) return error.payload;
+    throw error;
+  });
 }
 
 function generateMaterialDraft(payload) {

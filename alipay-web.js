@@ -1,6 +1,7 @@
 'use strict';
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const { DISCLAIMER, PURCHASE_NOTICE } = require('./service-orders');
 
 const GATEWAY = 'https://openapi.alipay.com/gateway.do';
 const CHECKOUT = '/checkout/alipay';
@@ -43,7 +44,8 @@ function createAlipayWeb({env=process.env, orders, readBuffer, durable=()=>false
     const ticketKey=String(env.ALIPAY_LINK_SECRET||'');
     let base='';
     try { const url=new URL(env.ALIPAY_PUBLIC_ORIGIN);if(url.protocol==='https:'&&!url.port&&!url.username&&!url.password&&url.pathname==='/'&&!url.search&&!url.hash)base=url.origin; }catch {}
-    const products=new Set(String(env.MP_ALIPAY_PRODUCT_IDS||'').split(',').map(s=>s.trim()).filter(Boolean));
+    // Expanded recommendations have only an internal-test entitlement; do not collect real money for them.
+    const products=new Set(String(env.MP_ALIPAY_PRODUCT_IDS||'').split(',').map(s=>s.trim()).filter(id=>['motivation_review','cv_review'].includes(id)));
     const identityReady=/^\d{16}$/.test(appId)&&/^\d{16}$/.test(sellerId)&&Boolean(publicKey);
     const configured=identityReady&&Boolean(privateKey&&base)&&ticketKey.length>=32;
     const enabled=configured&&durable()&&products.size>0&&env.MP_ALIPAY_ENABLED==='true'&&env.MP_ALIPAY_PERSISTENCE_VERIFIED==='true';
@@ -106,7 +108,7 @@ function createAlipayWeb({env=process.env, orders, readBuffer, durable=()=>false
       const fields=payFields(order,c);
       const {biz_content,...gatewayParams}=fields;
       const action=GATEWAY+'?'+new URLSearchParams(gatewayParams);
-      page(res,200,'企业支付宝收银台','<p>'+escape(order.title)+' · <strong>¥'+(order.amountFen/100).toFixed(2)+'</strong></p><p>'+escape(order.scope)+'</p><p><small>商户订单号：'+merchantOrderNo(order.id)+'</small></p><p>请核对支付宝页面显示的收款商家与金额。付款后回小程序查看订单，请勿重复付款。</p><form method="post" accept-charset="UTF-8" action="'+escape(action)+'"><input type="hidden" name="biz_content" value="'+escape(biz_content)+'"><button type="submit">前往支付宝付款</button></form>');
+      page(res,200,'企业支付宝收银台','<p>'+escape(order.title)+' · <strong>¥'+(order.amountFen/100).toFixed(2)+'</strong></p><p>'+escape(order.scope)+'</p><p><small>商户订单号：'+merchantOrderNo(order.id)+'</small></p><section aria-label="付款须知"><h2>付款须知与免责声明</h2><p>'+escape(DISCLAIMER)+'</p><p>'+escape(PURCHASE_NOTICE)+'</p></section><p>如暂不付款，可以关闭本页。付款后回小程序查看订单，请勿重复付款。</p><form method="post" accept-charset="UTF-8" action="'+escape(action)+'"><input type="hidden" name="biz_content" value="'+escape(biz_content)+'"><button type="submit">前往支付宝付款</button></form>');
     }catch(error){page(res,error.statusCode||500,'暂无法付款','<p>'+escape(error.statusCode?error.message:'请返回小程序稍后重试。')+'</p>');}
     return true;
   }

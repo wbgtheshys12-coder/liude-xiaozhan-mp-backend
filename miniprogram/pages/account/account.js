@@ -10,6 +10,13 @@ function requestPayment(options) {
 function wait(milliseconds) {
   return new Promise((resolve) => setTimeout(resolve, milliseconds));
 }
+function latestRecommendationForTeacher() {
+  const local=wx.getStorageSync(env.scopedKey(env.STORAGE_KEYS.latestRecommendation));
+  const recommendations=(Array.isArray(local?.recommendations)?local.recommendations:[])
+    .filter(row=>typeof row?.university==='string' && typeof row?.program==='string').slice(0,10)
+    .map(({university,program,degree,city,matchPercent,reason})=>({university,program,degree,city,matchPercent,reason}));
+  return recommendations.length ? { recommendations, internalTest:local.internalTest===true } : null;
+}
 function reviewSnapshot(productId,profile,note) {
   const tool=productId==="cv_review"?"cv":productId==="motivation_review"?"motivation":"";
   const saved=tool?wx.getStorageSync(env.scopedKey(`liude_user_tool_form_${tool}`)):null;
@@ -33,11 +40,13 @@ Page({
     canManagePayment: false,
     payingProductId: "",
     lastOrder: null,
-    serviceCatalog: null, serviceOrders: [], serviceNote: '', serviceBusy: false
+    serviceCatalog: null, serviceOrders: [], ordersLoading: true, ordersError: false, serviceNote: '', serviceBusy: false, contactReminderConsent: false
   },
 
-  onLoad(options){
+  onLoad(options = {}){
     this.focusReviewOrder=/^svc_[0-9a-f-]{36}$/.test(options.order||"")?options.order:"";
+    this.focusPlan=["recommendation_10","motivation_review","cv_review"].includes(options.plan)?options.plan:"";
+    this.focusOrders=options.section==="orders";
   },
   onShow() {
     const session = wx.getStorageSync(env.STORAGE_KEYS.session) || {};
@@ -51,18 +60,38 @@ Page({
     this.loadServices();
   },
 
-  loadServices(){
-    Promise.all([api.request({url:'/api/mp/services/catalog'}),api.request({url:'/api/mp/service-orders'})]).then(([catalog,result])=>{
-      const paymentProducts=new Set(catalog.plans.filter(p=>p.checkoutEnabled).map(p=>p.id));
-      const serviceOrders=(result.records||[]).map(order=>({...order,checkoutEnabled:Boolean(order.testMode)===Boolean(catalog.internalTestCheckout)&&paymentProducts.has(order.productId)}));
+  async loadServices(){
+    const token = getApp().globalData.token;
+    const refresh = (this.serviceRefresh || 0) + 1;
+    this.serviceRefresh = refresh;
+    this.setData({ ordersLoading: true, ordersError: false, ...(this.ordersToken !== token ? { serviceOrders: [], serviceCatalog: null, contactReminderConsent: false } : {}) });
+    this.ordersToken = token;
+    const [catalog, result] = await Promise.all([
+      api.request({url:'/api/mp/services/catalog'}).catch(() => null),
+      api.request({url:'/api/mp/service-orders'}).catch(() => null)
+    ]);
+    if(this.serviceRefresh !== refresh)return;
+    const paymentProducts=new Set(catalog?.visible ? catalog.plans.filter(p=>p.checkoutEnabled).map(p=>p.id) : []);
+    const serviceOrders=(result?.records||this.data.serviceOrders).map(order=>({
+      ...order,
+      priceText:`¥${(order.amountFen/100).toFixed(2)}`,
+      checkoutEnabled:Boolean(result)&&Boolean(order.testMode)===Boolean(catalog?.internalTestCheckout)&&paymentProducts.has(order.productId)
+    }));
+    this.setData({serviceCatalog:catalog,serviceOrders,ordersLoading:false,ordersError:!result},()=>{
       const focus=this.focusReviewOrder;
-      this.setData({serviceCatalog:catalog,serviceOrders},()=>{
-        if(focus&&serviceOrders.some(order=>order.id===focus))wx.pageScrollTo({selector:`#service-${focus}`,duration:250});
-        this.focusReviewOrder="";
-      });
-    }).catch(()=>{if(this.data.serviceCatalog?.visible)wx.showToast({title:'服务订单暂未刷新',icon:'none'});});
+      const plan=this.focusPlan;
+      let selector="";
+      if(focus && serviceOrders.some(order=>order.id===focus)) selector=`#service-${focus}`;
+      else if(plan && paymentProducts.has(plan)) selector=`#offer-${plan}`;
+      else if(this.focusOrders || (result && focus)) selector="#service-orders";
+      if(selector)wx.pageScrollTo({selector,duration:250});
+      if(result)this.focusReviewOrder="";
+      this.focusPlan="";
+      this.focusOrders=false;
+    });
   },
   editServiceNote(event){this.setData({serviceNote:event.detail.value||''});},
+  changeContactReminderConsent(event){this.setData({contactReminderConsent:event.detail.value.includes('share')});},
   openReviewMessages(){wx.navigateTo({url:"/pages/messages/messages"});},
   async openReviewedFile(event){
     if(this.data.serviceBusy || !api.ensureLogin())return;
@@ -80,13 +109,59 @@ Page({
     try{await api.request({url:'/api/mp/service-orders/update',method:'POST',data:{id:order.id,revision:order.revision,snapshot:reviewSnapshot(order.productId,this.data.profile,this.data.serviceNote)}});this.loadServices();wx.showToast({title:order.status==='AWAITING_PAYMENT'?'文书资料已同步':'已补充，待老师处理',icon:'none'});}
     catch(error){wx.showModal({title:'未能保存',content:error.message||'请刷新重试',showCancel:false});}finally{this.setData({serviceBusy:false});}
   },
+  async shareLatestRecommendation(event){
+    if(this.data.serviceBusy)return;
+    const order=this.data.serviceOrders.find(item=>item.id===event.currentTarget.dataset.id);
+    if(!order)return;
+    const recommendation=latestRecommendationForTeacher();
+    if(!recommendation){
+      wx.showToast({title:'请先生成院校推荐',icon:'none'});return;
+    }
+    if(recommendation.internalTest && !order.testMode){
+      wx.showToast({title:'模拟推荐不能同步到正式订单',icon:'none'});return;
+    }
+    this.setData({serviceBusy:true});
+    try{
+      const confirmed=await new Promise(resolve=>wx.showModal({
+        title:'同步最近院校推荐',
+        content:'把本机当前微信账号最近的院校和专业推荐添加到已付款档案，供负责老师登录后台查看。不会发送成绩单，也不会扣款。',
+        confirmText:'同意同步',cancelText:'暂不同步',success:result=>resolve(result.confirm),fail:()=>resolve(false)
+      }));
+      if(!confirmed)return;
+      await api.request({url:'/api/mp/service-orders/recommendation',method:'POST',data:{id:order.id,recommendation,shareWithTeacher:true}});
+      this.loadServices();
+      wx.showToast({title:'已同步给文书老师',icon:'success'});
+    }catch(error){wx.showModal({title:'未能同步推荐',content:error.message||'请稍后重试',showCancel:false});}
+    finally{this.setData({serviceBusy:false});}
+  },
   async reserveService(event){
     if(this.data.serviceBusy)return;
-    const id=event.currentTarget.dataset.id,plan=this.data.serviceCatalog?.plans.find(p=>p.id===id);if(!plan)return;
-    const agreed=await new Promise(resolve=>wx.showModal({title:'确认服务范围与资料授权',content:`${plan.scope}\n价格：${plan.priceText}。\n免责声明：${this.data.serviceCatalog.disclaimer}\n同意将本单填写资料、联系方式及已保存的对应初稿通过后台提供给负责老师吗？资料只在后台查看；如没有完整初稿，可由小程序后台的本地翻译程序生成。此步骤只建单，不扣款。`,confirmText:'同意建单',success:r=>resolve(r.confirm),fail:()=>resolve(false)}));
-    if(!agreed)return;this.setData({serviceBusy:true});
+    const catalog=this.data.serviceCatalog;
+    const id=event.currentTarget.dataset.id,plan=catalog?.plans.find(p=>p.id===id && p.checkoutEnabled);if(!plan)return;
+    this.setData({serviceBusy:true});
     try{
-      await api.request({url:'/api/mp/service-orders',method:'POST',data:{productId:id,clientRequestId:`service-${Date.now()}-${Math.random().toString(36).slice(2)}`,termsVersion:this.data.serviceCatalog.termsVersion,acceptedTerms:true,shareWithTeacher:true,snapshot:reviewSnapshot(id,this.data.profile,this.data.serviceNote)}});
+      const shareSummary=plan.review===true && !catalog.internalTestCheckout && Boolean(catalog.contactReminderVersion) && this.data.contactReminderConsent;
+      const latest=latestRecommendationForTeacher();
+      const recommendation=latest && (!latest.internalTest || catalog.internalTestCheckout) ? latest : null;
+      const recommendationNotice=recommendation?'本机最近的院校与专业推荐也会随订单提供给负责老师。':'';
+      const reminderNotice=plan.review
+        ? (catalog.internalTestCheckout ? '测试群只会收到虚构示例。' : shareSummary ? '付款成功后，内部文书工作群通知会展示本单姓名、电话、邮箱及申请概况。' : '未授权在群通知展示联系方式，老师可在后台查看。')
+        : '';
+      const agreed=await new Promise(resolve=>wx.showModal({
+        title:'确认服务范围与资料授权',
+        content:[plan.scope,`价格：${plan.priceText}。`,`免责声明：${catalog.disclaimer}`,'本单表单和初稿仅供负责老师登录后台查看。',recommendationNotice,reminderNotice,'此步骤只建单，不扣款。'].filter(Boolean).join('\n'),
+        confirmText:'同意建单',success:r=>resolve(r.confirm),fail:()=>resolve(false)
+      }));
+      if(!agreed)return;
+      await api.request({url:'/api/mp/service-orders',method:'POST',data:{
+        productId:id,clientRequestId:`service-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        termsVersion:catalog.termsVersion,acceptedTerms:true,shareWithTeacher:true,
+        ...(shareSummary ? { contactReminderConsent:true,contactReminderVersion:catalog.contactReminderVersion } : {}),
+        ...(recommendation ? { recommendation,shareRecommendationWithTeacher:true } : {}),
+        snapshot:reviewSnapshot(id,this.data.profile,this.data.serviceNote)
+      }});
+      this.setData({contactReminderConsent:false});
+      this.focusOrders=true;
       this.loadServices();wx.showToast({title:this.data.serviceCatalog?.internalTestCheckout?'已创建测试订单':'已建单，尚未付款',icon:'none'});
     }catch(error){wx.showModal({title:'未能建单',content:error.message||'请稍后重试',showCancel:false});}finally{this.setData({serviceBusy:false});}
   },
@@ -95,14 +170,19 @@ Page({
     try{
       const id=event.currentTarget.dataset.id;
       const order=this.data.serviceOrders.find(item=>item.id===id);
-      const result=await api.request({url:'/api/mp/service-orders/checkout',method:'POST',data:{id}});
-      if(result.provider==='internal-test'&&order?.testMode&&this.data.serviceCatalog?.internalTestCheckout){
-        const confirmed=await new Promise(resolve=>wx.showModal({
-          title:'内部测试收银台',
-          content:`${result.title}\n订单金额：¥${(result.amountFen/100).toFixed(2)}\n实际扣款：¥0.00（不跳转支付宝）`,
-          confirmText:'模拟付款',cancelText:'取消',success:r=>resolve(r.confirm),fail:()=>resolve(false)
-        }));
-        if(!confirmed)return;
+      const catalog=this.data.serviceCatalog;
+      if(!order?.checkoutEnabled || order.status!=='AWAITING_PAYMENT' || !catalog?.disclaimer)return;
+      const test=order.testMode===true;
+      const confirmed=await new Promise(resolve=>wx.showModal({
+        title:test?'内部测试收银台':'付款前确认',
+        content:[order.title,order.scope,`订单金额：${order.priceText}`,
+          test?'实际扣款：¥0.00，不跳转支付宝。':'继续只会获取付款链接，不会扣款。',
+          `免责声明：${catalog.disclaimer}`,catalog.purchaseNotice].filter(Boolean).join('\n'),
+        confirmText:test?'模拟付款':'获取链接',cancelText:'暂不付款',success:r=>resolve(r.confirm),fail:()=>resolve(false)
+      }));
+      if(!confirmed)return;
+      const result=await api.request({url:'/api/mp/service-orders/checkout',method:'POST',data:{id,acceptedPurchaseTerms:true,purchaseNoticeVersion:catalog.purchaseNoticeVersion}});
+      if(result.provider==='internal-test'&&test&&catalog.internalTestCheckout){
         await api.request({url:'/api/mp/service-orders/simulate-payment',method:'POST',data:{id,confirmed:true}});
         this.loadServices();
         wx.showModal({title:'模拟付款成功',content:order.productId==='recommendation_10'?'回到「院校专业匹配」可使用一次最多 10 所的模拟推荐。未扣款。':'测试订单已进入文书老师工作台，可继续测试核对和交付。未扣款。',showCancel:false});
@@ -147,7 +227,7 @@ Page({
     });
   },
 
-  startPayment(event) {
+  async startPayment(event) {
     const productId = String(event.currentTarget.dataset.productId || "");
     if (!productId || this.data.payingProductId) return;
     if (!this.data.payment.paymentReady) {
@@ -158,7 +238,16 @@ Page({
       });
       return;
     }
+    const product=this.data.payment.products.find(item=>item.id===productId);
+    const catalog=this.data.serviceCatalog;
+    if(!product || !catalog?.disclaimer)return;
     this.setData({ payingProductId: productId, lastOrder: null });
+    const confirmed=await new Promise(resolve=>wx.showModal({
+      title:'付款前确认',
+      content:[product.title,product.description,`订单金额：${product.priceText}`,`免责声明：${catalog.disclaimer}`,catalog.purchaseNotice].filter(Boolean).join('\n'),
+      confirmText:'继续付款',cancelText:'暂不付款',success:r=>resolve(r.confirm),fail:()=>resolve(false)
+    }));
+    if(!confirmed){this.setData({payingProductId:''});return;}
     const clientRequestId = `mp-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
     api
       .createPayment(productId, clientRequestId)

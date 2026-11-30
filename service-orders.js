@@ -1,12 +1,16 @@
 'use strict';
 const crypto = require('crypto');
+const {normalizeSharedRecommendation,validPaidOrder} = require('./student-dossiers');
 const TERMS_VERSION = '2026-11-29-v3';
+const PURCHASE_NOTICE_VERSION = '2026-11-30-v1';
+const CONTACT_REMINDER_VERSION = '文书群通知-v1';
 const DISCLAIMER = '推荐和文书服务不代表德国高校官方意见，不承诺录取或签证结果。目标高校当期官网公布的申请条件、文书格式和截止时间优先。文书根据学生真实资料整理，须经核对后方可提交。';
 const PLANS = [
   {id:'recommendation_10',title:'院校专业扩展推荐',amountFen:19900,scope:'单次最多10所；前2所免费，扩展推荐按单收费。',review:false},
   {id:'motivation_review',title:'动机信完整稿与老师核对',amountFen:58800,scope:'一篇动机信 ¥588 总价，包含人工核对及交付核对版，不按段收费。老师会主动联系；收费开放后仍可免费预览正文首段。',review:true},
   {id:'cv_review',title:'留德简历与老师核对',amountFen:19900,scope:'一份简历初稿及人工核对。老师会主动联系，核对教育、经历和时间线，并交付核对版。',review:true}
 ];
+const PURCHASE_NOTICE = '购买仅包含订单列明的服务，不影响继续使用免费内容，也不影响依法享有的消费者权益。付款前请核对服务范围、金额和收款商家。';
 const REVIEW_LABEL = '人工核对版 · 请申请人作最终确认';
 function isReviewOrder(order) {return PLANS.some(plan=>plan.id===order?.productId && plan.review);}
 const ACTIVE_REVIEW=['PAID','REVIEWING','NEEDS_INFO'];
@@ -31,9 +35,30 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
     if(existing){if(existing.productId!==plan.id||Boolean(existing.testMode)!==testMode)fail('请求标识已用于其他服务。',409);return existing;}
     const snapshot=body.snapshot;if(!snapshot||typeof snapshot!=='object'||Array.isArray(snapshot)||Buffer.byteLength(JSON.stringify(snapshot))>64000)fail('本单资料格式错误或超过64KB。');
     const order={id:'svc_'+crypto.randomUUID(),owner,clientRequestId:key,productId:plan.id,title:plan.title,amountFen:plan.amountFen,scope:plan.scope,termsVersion:TERMS_VERSION,status:'AWAITING_PAYMENT',snapshot,...(testMode?{testMode:true}:{}),createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),revision:1};
+    if(plan.review && !testMode && body.contactReminderConsent===true && body.contactReminderVersion===CONTACT_REMINDER_VERSION){
+      order.contactReminderConsent={version:CONTACT_REMINDER_VERSION,acceptedAt:order.createdAt};
+    }
+    if(body.shareRecommendationWithTeacher===true && (testMode || body.recommendation?.internalTest!==true)){
+      const recommendation=normalizeSharedRecommendation(body.recommendation);
+      if(recommendation)order.sharedRecommendation={...recommendation,sharedAt:order.createdAt};
+    }
     save([...records,order]);return order;
   }
   function owned(owner,id){const order=find(id);if(!order||order.owner!==owner)fail('未找到当前账号的服务订单。',404);return order;}
+  function shareRecommendation(owner,id,body){
+    const records=all(),order=records.find(candidate=>candidate.id===id && candidate.owner===owner);
+    if(!order)fail('未找到当前账号的服务订单。',404);
+    if(!validPaidOrder(order) || order.status==='REFUND_REQUESTED')fail('该订单当前不能同步院校推荐。',409);
+    if(body.shareWithTeacher!==true)fail('请确认将本次院校推荐分享给负责老师。');
+    if(body.recommendation?.internalTest===true && !order.testMode)fail('模拟推荐不能同步到正式订单。',409);
+    const recommendation=normalizeSharedRecommendation(body.recommendation);
+    if(!recommendation)fail('没有可同步的推荐，请先生成院校推荐。');
+    order.sharedRecommendation={...recommendation,sharedAt:new Date().toISOString()};
+    order.updatedAt=order.sharedRecommendation.sharedAt;
+    order.revision++;
+    save(records);
+    return order;
+  }
   function bindCheckout(id,provider,appId,sellerId){
     const records=all(),order=records.find(o=>o.id===id);
     if(!order||order.testMode||order.status!=='AWAITING_PAYMENT')fail('订单当前不可付款。',409);
@@ -160,14 +185,14 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
   }
   function publicOrder(order,{staff=false}={}) {
     if(!order)return order;
-    const {delivery,reviewContact,reviewReminder,reviewDraft,...rest}=order;
+    const {delivery,reviewContact,reviewReminder,reviewDraft,sharedRecommendation,...rest}=order;
     const source=staff&&isReviewOrder(order)?reviewSource(order):null;
-    return {...rest,reviewContact:reviewContact?{sentAt:reviewContact.sentAt}:null,
+    return {...rest,recommendationSharedAt:sharedRecommendation?.sharedAt || null,reviewContact:reviewContact?{sentAt:reviewContact.sentAt}:null,
       ...(staff?{reviewReminder:reviewReminder&&{state:reviewReminder.state,sentAt:reviewReminder.sentAt},
         draftState:source?.full||reviewDraft?.state==='READY'?'READY':reviewDraft?.state==='GENERATING'&&Date.now()-reviewDraft.startedAt>=1800000?'FAILED':reviewDraft?.state||(source?'NEEDS_GENERATION':'MISSING')}:{snapshot:undefined}),
       delivery:delivery?{label:delivery.label,checkedAt:delivery.checkedAt,note:delivery.note,filename:delivery.filename,size:delivery.size}:null};
   }
-  function catalog(){return {ok:true,enabled:enabled(),termsVersion:TERMS_VERSION,disclaimer:DISCLAIMER,plans:PLANS.map(p=>({...p,priceText:`¥${(p.amountFen/100).toFixed(2)}`})),notice:'收费方案准备中，不会自动扣款。企业支付宝账号不等于微信小程序支付能力；资料齐备及验收后才开放收款。'};}
-  return {create,owned,find,bindCheckout,paid,simulatePaid,unusedTestRecommendation,useTestRecommendation,update,catalog,contact,deliver,readyToDeliver,publicOrder,claimReminder,settleReminder,retryReminder,draftOrder,startReviewDraft,finishReviewDraft,list:owner=>all().filter(o=>owner===undefined||o.owner===owner),file};
+  function catalog(){return {ok:true,enabled:enabled(),termsVersion:TERMS_VERSION,purchaseNoticeVersion:PURCHASE_NOTICE_VERSION,contactReminderVersion:CONTACT_REMINDER_VERSION,disclaimer:DISCLAIMER,purchaseNotice:PURCHASE_NOTICE,plans:PLANS.map(p=>({...p,priceText:`¥${(p.amountFen/100).toFixed(2)}`})),notice:'收费方案准备中，不会自动扣款。企业支付宝账号不等于微信小程序支付能力；资料齐备及验收后才开放收款。'};}
+  return {create,owned,find,bindCheckout,paid,simulatePaid,unusedTestRecommendation,useTestRecommendation,update,shareRecommendation,catalog,contact,deliver,readyToDeliver,publicOrder,claimReminder,settleReminder,retryReminder,draftOrder,startReviewDraft,finishReviewDraft,list:owner=>all().filter(o=>owner===undefined||o.owner===owner),file};
 }
-module.exports={createServiceOrders,PLANS,TERMS_VERSION,DISCLAIMER,REVIEW_LABEL,reviewSource};
+module.exports={createServiceOrders,PLANS,TERMS_VERSION,PURCHASE_NOTICE_VERSION,CONTACT_REMINDER_VERSION,PURCHASE_NOTICE,DISCLAIMER,REVIEW_LABEL,reviewSource};

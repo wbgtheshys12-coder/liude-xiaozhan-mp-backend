@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="robots" content="noindex,nofollow" />
     <title>留德小栈 · 电脑后台</title>
-    <link rel="stylesheet" href="/admin/styles.css?v=20261019-catalog-auth" />
+    <link rel="stylesheet" href="/admin/styles.css?v=20261130-student-dossiers" />
   </head>
   <body>
     <header class="topbar">
@@ -31,7 +31,7 @@
           <button class="tab" data-tab="bookings" type="button">预约</button>
           <button class="tab" data-tab="uploads" type="button">学生资料</button>
           <button class="tab" data-tab="messages" type="button">客服消息</button>
-          <button class="tab" data-tab="payments" type="button">服务订单</button>
+          <button class="tab" data-tab="payments" type="button">学生档案与订单</button>
           <button class="tab" data-tab="stats" type="button">统计</button>
           <button class="tab" data-tab="posts" type="button">资讯审核</button>
           <button class="tab" data-tab="catalog" type="button">院校专业资料库</button>
@@ -89,6 +89,18 @@
         </section>
 
         <section id="paymentsView" class="view hidden">
+          <div class="panel dossier-panel">
+            <div class="section-head"><h2>已付款学生档案</h2><button class="ghost refresh" data-resource="payments" type="button">刷新</button></div>
+            <p class="fine-print">同一微信账号的已付款服务归在一个档案中。正式与模拟订单分开；资料仅供负责老师内部履约。</p>
+            <div class="dossier-layout">
+              <aside>
+                <label for="dossierSearch">查找档案<input id="dossierSearch" type="search" autocomplete="off" placeholder="姓名、电话、邮箱或订单号" /></label>
+                <label for="dossierMode">档案类型<select id="dossierMode"><option value="live">正式订单</option><option value="test">内部测试</option><option value="all">全部</option></select></label>
+                <div id="dossierList" class="cards dossier-directory"></div>
+              </aside>
+              <section id="dossierDetail" class="dossier-detail" aria-live="polite"></section>
+            </div>
+          </div>
           <div class="panel"><h2>服务订单与文书老师工作台</h2><p class="fine-print">已付款的文书订单请先主动联系学生，确认目标院校及截止时间。核对后在 PDF 中标明“人工核对版”，填写核对说明并上传交付。文件只在学生本人的订单中开放下载。资料仅供内部履约，勿转发无关人员。登记退款不等于完成退款。</p><div id="serviceOrdersList" class="cards"></div></div>
           <div class="panel"><div class="section-head"><h2>历史微信支付订单</h2><button class="ghost refresh" data-resource="payments" type="button">刷新</button></div><p class="fine-print">新服务单的支付宝收款与退款应在对应企业支付宝商家后台对账；本系统目前不自动退款。</p><div id="paymentsList" class="cards"></div></div>
         </section>
@@ -111,6 +123,6 @@
         </section>
       </section>
     </main>
-    <script src="/admin/app.js?v=20261025-course-access" defer></script>
+    <script src="/admin/app.js?v=20261130-student-dossiers" defer></script>
   </body>
 </html>

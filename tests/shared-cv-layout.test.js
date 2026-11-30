@@ -11,7 +11,7 @@ test('CV personal fields precede shared experience and supplementary fields',()=
 test('CV uses shared structured rows without duplicate text fields and clears removed rows',()=>{
   let page;
   vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../miniprogram/pages/tools/tools.js'),'utf8'),{
-    require:n=>n.includes('experience')?{...experience,save(){}}:{},Page:p=>page=p,console,getApp:()=>({globalData:{}})
+    require:n=>n.includes('experience')?{...experience,save(){}}:n.endsWith('/service-entry')?require('../miniprogram/utils/service-entry'):{},Page:p=>page=p,console,getApp:()=>({globalData:{}})
   });
   page.setData=v=>Object.assign(page.data,v);
   page.persistCurrent=()=>{};

@@ -7,12 +7,23 @@ test.before(async()=>{if(!server.listening)await new Promise(r=>server.once('lis
 test('service endpoints keep payment closed, enforce roles, ignore client amount and cannot fake payment',async()=>{
   assert.equal((await call('/api/mp/service-orders')).status,401);
   assert.equal((await call('/api/mp/admin/service-orders',token)).status,403);
+  const dossierUrl='/api/mp/admin/student-dossiers';
+  assert.equal((await call(dossierUrl)).status,401);
+  assert.equal((await call(dossierUrl,token)).status,403);
+  assert.deepEqual((await call(dossierUrl,'fictional-service-admin')).data.records,[]);
   const catalog=(await call('/api/mp/services/catalog')).data;assert.equal(catalog.enabled,false);
   const result=await call('/api/mp/service-orders',token,{productId:'cv_review',clientRequestId:'service-http-001',termsVersion:catalog.termsVersion,acceptedTerms:true,shareWithTeacher:true,amountFen:1,snapshot:{name:'测试同学',document:{type:'cv',language:'en',form:{latinName:'Synthetic Student',education:'2021-09 – present | Example University'},unreviewedDraft:'CURRICULUM VITAE\n\nPERSONAL DETAILS\nName: Synthetic Student\n\nEDUCATION\n2021-09 – present | Example University'}}});
   assert.equal(result.status,200);assert.equal(result.data.order.amountFen,19900);
   const order=result.data.order;
   assert.equal((await call('/api/mp/admin/service-orders/draft?id='+order.id,'fictional-service-admin')).status,404);
   assert.equal((await call('/api/mp/service-orders/checkout',token,{id:order.id})).status,503);
+  assert.ok(catalog.purchaseNoticeVersion);
+  process.env.MP_SERVICE_FRAMEWORK_VISIBLE='true';
+  try {
+    assert.equal((await call('/api/mp/service-orders/checkout',token,{id:order.id})).status,409);
+    assert.equal((await call('/api/mp/service-orders/checkout',token,{id:order.id,acceptedPurchaseTerms:true,purchaseNoticeVersion:'stale'})).status,409);
+    assert.equal((await call('/api/mp/service-orders/checkout',token,{id:order.id,acceptedPurchaseTerms:true,purchaseNoticeVersion:catalog.purchaseNoticeVersion})).status,503);
+  } finally { delete process.env.MP_SERVICE_FRAMEWORK_VISIBLE; }
   assert.equal((await call('/api/mp/admin/service-orders','fictional-service-admin',{id:order.id,revision:1,status:'PAID',note:'假付款'})).status,409);
   assert.equal((await call('/api/mp/admin/service-orders','fictional-service-admin')).data.records.length,1);
 });
@@ -56,5 +67,22 @@ test('paid review order: teacher initiates contact, uploads labelled PDF, only s
   assert.equal(downloaded.status,200);
   assert.match(downloaded.headers.get('cache-control'),/no-store/);
   assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),pdf);
+  const recommendation={recommendations:[{university:'Example University',program:'Mechatronics',matchPercent:84}]};
+  const sharePath='/api/mp/service-orders/recommendation';
+  assert.equal((await call(sharePath,admin,{id,recommendation,shareWithTeacher:true})).status,404);
+  assert.equal((await call(sharePath,token,{id,recommendation})).status,400);
+  assert.equal((await call(sharePath,token,{id,recommendation,shareWithTeacher:true})).status,200);
+  const dossiers='/api/mp/admin/student-dossiers';
+  const compact=(await call(url+'?compact=1',admin)).data;
+  assert.equal(compact.records[0].snapshot,undefined);
+  assert.equal((await call(dossiers,admin)).data.records[0].count,1);
+  const res=await fetch(base+dossiers+'?id='+id,{headers:{Authorization:'Bearer '+admin}});
+  assert.equal(res.status,200);
+  assert.match(res.headers.get('cache-control'),/no-store/);
+  const {dossier}=await res.json();
+  assert.equal(dossier.profile.name,'Synthetic Student');
+  assert.match(dossier.documents[0].draft,/CURRICULUM VITAE/);
+  assert.equal(dossier.recommendation.recommendations[0].program,'Mechatronics');
+  assert.equal((await call(dossiers+'?id='+id,token)).status,403);
 });
 test.after(async()=>{await new Promise(r=>server.close(r));fs.rmSync(dir,{recursive:true,force:true});});

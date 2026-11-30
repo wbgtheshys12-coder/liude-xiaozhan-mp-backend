@@ -35,6 +35,7 @@ test('Alipay web checkout stays gated, signs the correct order and awaits a veri
   assert.equal((await call(tampered)).status,404);
   const page=await call(link);
   assert.equal(page.status,200);assert.equal(page.headers['Referrer-Policy'],'no-referrer');
+  assert.match(page.body,/付款须知与免责声明[\s\S]*不承诺录取或签证结果[\s\S]*不影响依法享有的消费者权益[\s\S]*前往支付宝付款/);
   assert.ok(!page.body.includes('PRIVATE_STUDENT'));assert.equal(orders.find(order.id).checkoutProvider,'alipay');
   const unescape=value=>value.replace(/&quot;/g,'"').replace(/&amp;/g,'&');
   const gateway=new URL(unescape(page.body.match(/action="([^"]+)"/)[1]));

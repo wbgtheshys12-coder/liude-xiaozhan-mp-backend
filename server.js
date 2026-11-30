@@ -6,7 +6,8 @@ const docx = require("docx");
 const PDFDocument = require("pdfkit");
 const localEngine = require("./local-engine");
 const coursePolicy = require("./course-policy");
-const { createServiceOrders,reviewSource } = require('./service-orders');
+const { createServiceOrders,reviewSource,PURCHASE_NOTICE_VERSION } = require('./service-orders');
+const { dossierIndex,studentDossier } = require('./student-dossiers');
 const { createReviewReminders } = require('./review-reminders');
 const {createReviewedFiles,MAX_REVIEW_PDF_BYTES}=require('./reviewed-file');
 const { createAlipayWeb } = require('./alipay-web');
@@ -25,7 +26,7 @@ const { createPaymentService } = require("./payment");
 const { createCosStorage } = require("./cos-storage");
 const { createReleaseRoutes } = require("./release-routes");
 const wecomDelivery = require("./wecom-delivery");
-const { letterPreview, cvTimelineError } = require("./miniprogram/utils/document-offer");
+const { letterPreview, cvPreview, cvTimelineError } = require("./miniprogram/utils/document-offer");
 function verifyCvTimeline(body) {
   if (body?.toolKey !== "cv" || (body.cvTimelinePolicy !== 1 && process.env.MP_CV_TIMELINE_REQUIRED !== "true")) return;
   const error = cvTimelineError(body.form || {});
@@ -3820,7 +3821,7 @@ function handleMaterialAccess(req, res) {
     allowed: false,
     paymentRequired: true,
     feature: "materialAssistant",
-    error: "当前账号尚未开通完整文书服务，可在“我的－账户与付费”查看收费状态。",
+    error: "当前账号可使用文书免费预览。",
   });
 }
 
@@ -3833,12 +3834,9 @@ async function handleMaterialDraft(req, res) {
     const body = JSON.parse(rawBody || "{}");
     verifyCvTimeline(body);
     const fullAccess = MP_DOCUMENT_DOWNLOAD_FREE || getEffectiveEntitlements(session).materialAssistant;
-    if (!fullAccess && body.toolKey !== "motivation") {
-      sendJson(res, 402, {paymentRequired:true,feature:"materialAssistant",error:"当前账号尚未开通完整简历服务。"});
-      return;
-    }
+    const previewDraft = body.toolKey === "cv" ? cvPreview : letterPreview;
     const visibleDraft = result => fullAccess ? result : ({
-      ok:true, draft:letterPreview(result.draft,body.language), preview:true,
+      ok:true, draft:previewDraft(result.draft,body.language), preview:true,
       translationComplete:result.translationComplete, foreignLanguageReady:result.foreignLanguageReady
     });
     if (OFFLINE_DOCUMENT_TRANSLATION) {
@@ -5133,7 +5131,9 @@ async function prepareDocumentExport(session, body) {
       : language === "en"
         ? "— End of preview: 20% of the complete document —"
         : "—— 付费前预览到此结束，仅展示完整内容前 20% ——";
-  const visibleContent = !preview ? content : toolKey === "motivation" ? letterPreview(content, language) : `${content.slice(0, previewLength)}\n\n${previewEnding}`;
+  const visibleContent = !preview ? content :
+    toolKey === "motivation" ? letterPreview(content, language) :
+    toolKey === "cv" ? cvPreview(content, language) : `${content.slice(0, previewLength)}\n\n${previewEnding}`;
   return {
     kind,
     toolKey,
@@ -5650,7 +5650,7 @@ async function handleDocumentPdf(req, res) {
       fileName: `${safeFileName(body.fileName || documentData.title, "liude-document").replace(/\.pdf$/i, "")}.pdf`,
       contentBase64: pdf.toString("base64"),
       preview: documentData.preview,
-      previewRatio: documentData.preview ? (documentData.toolKey === "motivation" ? null : 0.2) : 1,
+      previewRatio: documentData.preview ? (["motivation", "cv"].includes(documentData.toolKey) ? null : 0.2) : 1,
       watermarked: true,
       language: documentData.language,
       layout:
@@ -5710,7 +5710,7 @@ async function handleDocumentWord(req, res) {
       fileName: `${safeFileName(body.fileName || documentData.title, "liude-document").replace(/\.(?:docx?|word)$/i, "")}.docx`,
       contentBase64: word.toString("base64"),
       preview: documentData.preview,
-      previewRatio: documentData.preview ? (documentData.toolKey === "motivation" ? null : 0.2) : 1,
+      previewRatio: documentData.preview ? (["motivation", "cv"].includes(documentData.toolKey) ? null : 0.2) : 1,
       watermarked: false,
       language: documentData.language,
       generatedAt: documentData.generatedAt.toISOString(),
@@ -5913,7 +5913,19 @@ const server = http.createServer(async (req, res) => {
     sendJson(res,200,{...catalog,internalTestCheckout,paymentProvider:internalTestCheckout?'internal-test':'alipay',visible:internalTestCheckout||process.env.MP_SERVICE_FRAMEWORK_VISIBLE==='true',plans:catalog.plans.map(p=>({...p,checkoutEnabled:internalTestCheckout||(config.miniReady&&config.products.has(p.id))}))},{'Cache-Control':'private, no-store'});
     return;
   }
-  const reviewPaths=['/api/mp/admin/service-orders/contact','/api/mp/admin/service-orders/deliver','/api/mp/admin/service-orders/draft','/api/mp/admin/service-orders/reminder/retry','/api/mp/service-orders/reviewed-file'];
+  if(url.pathname==='/api/mp/admin/student-dossiers'){
+    const session=requireSession(req,res);if(!session)return;
+    const headers={'Cache-Control':'private, no-store'};
+    if(!isAdminSession(session)){sendJson(res,403,{error:'需要后台管理权限。'},headers);return;}
+    if(req.method!=='GET'){sendJson(res,405,{error:'不支持的操作。'},headers);return;}
+    const orders=serviceOrders.list();
+    const id=url.searchParams.get('id');
+    if(!id){sendJson(res,200,{ok:true,records:dossierIndex(orders)},headers);return;}
+    const dossier=studentDossier(orders,id,reviewSource);
+    if(!dossier){sendJson(res,404,{error:'该订单尚未建立学生档案。'},headers);return;}
+    sendJson(res,200,{ok:true,dossier},headers);return;
+  }
+  const reviewPaths=['/api/mp/admin/service-orders/contact','/api/mp/admin/service-orders/deliver','/api/mp/admin/service-orders/draft','/api/mp/admin/service-orders/reminder/retry','/api/mp/service-orders/reviewed-file','/api/mp/service-orders/recommendation'];
   if([...reviewPaths,'/api/mp/service-orders','/api/mp/service-orders/checkout','/api/mp/service-orders/simulate-payment','/api/mp/service-orders/update','/api/mp/admin/service-orders'].includes(url.pathname)){
     const session=requireSession(req,res);if(!session)return;
     const admin=url.pathname.startsWith('/api/mp/admin/service-orders');
@@ -5941,7 +5953,14 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(200,{'Content-Type':'application/pdf','Content-Length':bytes.length,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(order.delivery.filename)}`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
         res.end(bytes);return;
       }
-      if(req.method==='GET'&&url.pathname.endsWith('/service-orders')){sendJson(res,200,{ok:true,...(admin?{reviewRemindersConfigured:reviewReminders.configured(),testReviewRemindersConfigured:testReviewReminders.configured()}:{}),records:serviceOrders.list(admin?undefined:owner).map(order=>serviceOrders.publicOrder(order,{staff:admin}))},{'Cache-Control':'no-store'});return;}
+      if(req.method==='GET'&&url.pathname.endsWith('/service-orders')){
+        const compact=admin&&url.searchParams.get('compact')==='1';
+        const records=serviceOrders.list(admin?undefined:owner).map(order=>{
+          const visible=serviceOrders.publicOrder(order,{staff:admin});
+          return compact ? {...visible,snapshot:undefined} : visible;
+        });
+        sendJson(res,200,{ok:true,...(admin?{reviewRemindersConfigured:reviewReminders.configured(),testReviewRemindersConfigured:testReviewReminders.configured()}:{}),records},{'Cache-Control':'private, no-store'});return;
+      }
       if(req.method!=='POST'){sendJson(res,405,{error:'不支持的操作。'});return;}
       if(url.pathname.endsWith('/deliver')){
         const id=url.searchParams.get('id'),rev=Number(url.searchParams.get('revision'));
@@ -5994,6 +6013,7 @@ const server = http.createServer(async (req, res) => {
         result=serviceOrders.create(owner,body,{testMode:canTestServiceCheckout(session)});
       }
       else if(url.pathname.endsWith('/update'))result=serviceOrders.update(owner,body.id,body);
+      else if(url.pathname.endsWith('/recommendation'))result=serviceOrders.shareRecommendation(owner,body.id,body);
       else {
         const order=serviceOrders.owned(owner,body.id);
         if(session.mode!=='user'){sendJson(res,403,{error:'演示账号不能发起真实支付。'});return;}
@@ -6001,6 +6021,7 @@ const server = http.createServer(async (req, res) => {
         if((order.testMode||simulate)&&(!canTestServiceCheckout(session)||!order.testMode)){sendJson(res,403,{error:'只有已授权的管理员可以模拟自己的测试订单。'});return;}
         if(!order.testMode&&isStaffMiniSession(session)){sendJson(res,403,{error:'管理人员不会发起真实付款。请新建测试订单。'});return;}
         if(!order.testMode&&process.env.MP_SERVICE_FRAMEWORK_VISIBLE!=='true'){sendJson(res,503,{error:'正式收费尚未开放，请勿转账。'});return;}
+        if(!order.testMode&&(body.acceptedPurchaseTerms!==true||body.purchaseNoticeVersion!==PURCHASE_NOTICE_VERSION)){sendJson(res,409,{error:'请更新小程序，并在付款前阅读和确认服务范围、金额及免责声明。'});return;}
         if(['cv_review','motivation_review'].includes(order.productId)){
           const source=reviewSource(order),named=String(source?.form?.latinName||source?.form?.name||'').trim();
           if(!source||!named||!String((source.tool==='cv'?source.form.education:source.form.targetProgram)||'').trim()){
@@ -6060,6 +6081,7 @@ const server = http.createServer(async (req, res) => {
       recommendationEngineVersion: "cross-domain-evidence-20260826",
       recommendationReviewedTranscriptReuseEnabled: true,
       recommendationFileReplayDisabled: true,
+      adminStudentDossiersEnabled: true,
       webSeparated: true,
       wechatConfigured: Boolean(WECHAT_APPID && WECHAT_SECRET),
       openLogin: MP_OPEN_LOGIN,

@@ -20,6 +20,16 @@ function letterPreview(text, language) {
   return paragraph ? paragraph + "\n\n" + ending : ending;
 }
 
+function cvPreview(text, language) {
+  if (!text) return "";
+  const heading = language === "en" ? "EDUCATION" : "AUSBILDUNG";
+  const ending = language === "en" ? "— End of preview: one education entry —" : "— Ende der Vorschau: ein Ausbildungseintrag —";
+  const lines = String(text).replace(/\r\n?/g, "\n").split("\n");
+  const index = lines.findIndex(line => line.trim() === heading);
+  const entry = index < 0 ? "" : (lines[index + 1] || "").trim();
+  return entry && entry !== ending ? `${heading}\n${entry}\n\n${ending}` : ending;
+}
+
 function cvTimelineError(form = {}, now = new Date()) {
   const current = now.getFullYear() * 12 + now.getMonth(), spans = [];
   const number = (year, month) => Number(year) * 12 + Number(month) - 1;
@@ -45,4 +55,4 @@ function cvTimelineError(form = {}, now = new Date()) {
   return end < current-1 ? `时间线缺少 ${format(end+1)} 至 ${format(current-1)}，请补充真实情况后再生成。` : "";
 }
 
-module.exports = { firstLetterParagraph, letterPreview, cvTimelineError };
+module.exports = { firstLetterParagraph, letterPreview, cvPreview, cvTimelineError };

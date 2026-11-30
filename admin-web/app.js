@@ -146,12 +146,79 @@
     $("statsList").innerHTML = `<p class="fine-print">${escapeHtml(payload.measurementNote || "")}</p><div class="stats-grid">${Object.entries(labels).map(([key, label]) => `<div class="stat"><strong>${escapeHtml(summary[key] || 0)}</strong><span>${label}</span></div>`).join("")}</div>`;
   }
 
+  const dossierLabels={
+    name:'姓名',phone:'电话',email:'邮箱',contact:'补充联系方式',preferredContact:'首选联系方式',
+    school:'当前／毕业院校',major:'当前／原专业',applicationLevel:'申请层次',latinName:'拼音姓名',currentCity:'现居城市',
+    targetProgram:'目标院校与专业',schoolMajor:'就读学校、专业、时间与均分',germanyOrigin:'德国留学动机',
+    germanyMajorUnderstanding:'对德国相关专业的了解',germanEducationUnderstanding:'对德国教育的了解',
+    interestedDirections:'感兴趣的方向',relevantCourses:'相关课程',projectsInternships:'项目与实习经历',
+    furtherStudyPlan:'深造计划',careerPlan:'职业计划',citizenship:'国籍',birthDate:'出生日期',birthPlace:'出生地',
+    birthInfo:'出生日期与出生地',education:'大学及交换经历',schooling:'中小学经历',gapExplanation:'时间空档说明',
+    exchange:'交换或暑校',tests:'语言和标准考试',professionalExperience:'工作与实习经历',researchProjects:'科研与项目',
+    publications:'论文',honors:'荣誉',activities:'活动',skills:'技能与证书'
+  };
+  const displayDate=value=>value&&!Number.isNaN(Date.parse(value))?new Date(value).toLocaleString('zh-CN'):'';
+  const orderHash=id=>`#payments/${encodeURIComponent(id)}`;
+  function dossierFields(fields){
+    return `<dl class="dossier-fields">${fields.map(({key,value})=>`<div><dt>${escapeHtml(dossierLabels[key]||key)}</dt><dd>${escapeHtml(key==='preferredContact'?({phone:'电话',email:'邮箱',legacy:'补充联系方式'}[value]||value):value)}</dd></div>`).join('')}</dl>`;
+  }
+  function renderDossierDirectory(){
+    const filter=$('dossierMode').value, term=$('dossierSearch').value.trim().toLowerCase();
+    const matches=(state.dossiers||[]).filter(row=>(filter==='all'||row.testMode===(filter==='test'))&&
+      (!term||[row.name,row.phone,row.email,row.orderId].some(value=>String(value||'').toLowerCase().includes(term))||row.orderIds?.some(id=>id.includes(term))));
+    $('dossierList').innerHTML=matches.map(row=>{
+      const selected=state.dossierSelected?.orders?.some(order=>order.id===row.orderId);
+      return `<a class="card" href="${orderHash(row.orderId)}" ${selected?'aria-current="true"':''}><strong>${escapeHtml(row.name||'未填写姓名')}</strong><p class="meta">${row.testMode?'内部测试 · ':''}${row.count} 单 · ${escapeHtml(row.phone||row.email||'未留下联系方式')}</p></a>`;
+    }).join('')||'<p class="fine-print">没有符合条件的档案。</p>';
+  }
+  function renderDossierDetail(dossier){
+    if(!dossier){
+      $('dossierDetail').innerHTML='<p class="fine-print">选择左侧档案，查看联系方式、文书初稿和院校推荐。</p>';
+      return;
+    }
+    const contact=Object.entries(dossier.profile).filter(([key,value])=>value && !(key==='contact' && [dossier.profile.phone,dossier.profile.email].includes(value))).map(([key,value])=>({key,value}));
+    const documents=[['motivation','动机信初稿'],['cv','留德简历初稿']].map(([type,title])=>{
+      const records=dossier.documents.filter(doc=>doc.type===type);
+      return `<section class="dossier-block"><h3>${title}</h3>${records.map(doc=>`<div class="dossier-document">
+        <p class="meta">${doc.language==='de'?'德语':doc.language==='en'?'英语':'语言未登记'} · <button class="ghost focus-service-order" type="button" data-order="${escapeHtml(doc.orderId)}">定位订单</button></p>
+        ${doc.draft?`<details><summary>查看初稿正文（待老师核对）</summary><pre class="dossier-draft">${escapeHtml(doc.draft)}</pre></details><div class="dossier-draft-actions"><button class="ghost review-draft-download" type="button" data-order="${escapeHtml(doc.orderId)}" data-document="${type}">下载 Word</button></div>`:'<p class="fine-print">暂无可查看的完整初稿，请在对应订单生成或联系学生补充。</p>'}
+        ${doc.fields.length?`<details><summary>查看学生填表内容</summary>${dossierFields(doc.fields)}</details>`:''}</div>`).join('')||'<p class="fine-print">没有对应的已付款订单。</p>'}</section>`;
+    }).join('');
+    const recommendation=dossier.recommendation;
+    const programs=recommendation
+      ? `<p class="fine-print">由学生从小程序同步 · ${escapeHtml(displayDate(recommendation.sharedAt))} · 匹配度仅供参考</p><ol>${recommendation.recommendations.map(item=>`<li><strong>${escapeHtml(item.university)}</strong> · ${escapeHtml(item.program)}<p class="meta">${escapeHtml([item.degree,item.city,item.matchPercent===null?'':`匹配度 ${item.matchPercent}%`].filter(Boolean).join(' · '))}</p>${item.reason?`<p class="meta">${escapeHtml(item.reason)}</p>`:''}</li>`).join('')}</ol>`
+      : '<p class="fine-print">还没有已同步的推荐。学生可在「我的服务订单」选择「同步最近院校推荐」。</p>';
+    $('dossierDetail').innerHTML=`<div class="section-head"><h2>${escapeHtml(dossier.profile.name||'未填写姓名')}${dossier.testMode?' · 内部测试':''}</h2><a href="#payments">返回全部订单</a></div>
+      <section class="dossier-block"><h3>学生信息</h3>${contact.length?dossierFields(contact):'<p class="fine-print">订单未保存联系方式，请通过站内联系。</p>'}</section>
+      ${documents}<section class="dossier-block"><h3>院校与专业推荐</h3>${programs}</section>
+      <section class="dossier-block"><h3>已付款订单</h3><div class="cards">${dossier.orders.map(order=>`<div><button class="ghost focus-service-order" type="button" data-order="${escapeHtml(order.id)}">${escapeHtml(order.title)}</button> · ${escapeHtml(displayDate(order.updatedAt))}${order.note?`<p class="meta">学生备注：${escapeHtml(order.note)}</p>`:''}</div>`).join('')}</div></section>`;
+  }
+
   async function loadPayments() {
-    const services=await api('/api/mp/admin/service-orders');
-    const target=orderFromHash();
+    const target=orderFromHash(), token=state.token;
+    const requestId=(state.dossierLoadId||0)+1;
+    state.dossierLoadId=requestId;
+    if(target!==state.dossierShown)$('dossierDetail').innerHTML='<p class="fine-print">正在读取档案…</p>';
+    const [services,directory,selected]=await Promise.all([
+      api('/api/mp/admin/service-orders?compact=1'),
+      api('/api/mp/admin/student-dossiers'),
+      target?api('/api/mp/admin/student-dossiers?id='+encodeURIComponent(target)).catch(error=>({error})):null
+    ]);
+    if(token!==state.token||requestId!==state.dossierLoadId)return;
+    const dossier=selected?.dossier||null;
+    const changed=target!==state.dossierShown;
+    state.dossiers=directory.records||[];
+    state.dossierSelected=dossier;
+    state.dossierShown=target;
+    if(dossier?.testMode && changed)$('dossierMode').value='test';
+    else if(dossier && changed)$('dossierMode').value='live';
+    renderDossierDirectory();
+    renderDossierDetail(dossier);
+    if(selected?.error)$('dossierDetail').textContent=selected.error.message;
     const labels={AWAITING_PAYMENT:'未付款',PAID:'已付款，待处理',REVIEWING:'老师核对中',NEEDS_INFO:'待学生补充',DELIVERED:'已交付',REFUND_REQUESTED:'退款申请待处理'};
     const priority={PAID:0,REVIEWING:1,NEEDS_INFO:2,DELIVERED:3,REFUND_REQUESTED:4,AWAITING_PAYMENT:5};
-    const records=(services.records||[]).slice().sort((a,b)=>Number(b.id===target)-Number(a.id===target)||(priority[a.status]??9)-(priority[b.status]??9)||String(b.createdAt).localeCompare(String(a.createdAt)));
+    const selectedIds=new Set(dossier?.orders.map(order=>order.id)||[]);
+    const records=(services.records||[]).filter(order=>!dossier||selectedIds.has(order.id)).sort((a,b)=>Number(b.id===target)-Number(a.id===target)||(priority[a.status]??9)-(priority[b.status]??9)||String(b.createdAt).localeCompare(String(a.createdAt)));
     $('serviceOrdersList').innerHTML=records.map(order=>{
       const review=['motivation_review','cv_review'].includes(order.productId);
       const draftState={READY:'可下载',NEEDS_GENERATION:'尚无完整稿',GENERATING:'正在生成，请稍后刷新',FAILED:'生成未完成，请重试',MISSING:'缺少表单，请联系学生补充'}[order.draftState];
@@ -165,10 +232,11 @@
       const transitions=({PAID:['REVIEWING','REFUND_REQUESTED'],REVIEWING:['NEEDS_INFO','DELIVERED','REFUND_REQUESTED'],NEEDS_INFO:['REVIEWING','REFUND_REQUESTED'],DELIVERED:['REVIEWING','REFUND_REQUESTED']}[order.status]||[]).filter(status=>!review||status!=='DELIVERED');
       const contact=review && ['PAID','REVIEWING','NEEDS_INFO'].includes(order.status) ? order.reviewContact ? '<p>已向学生发出站内联系，请在客服消息中继续沟通。</p>' : `<p><strong>待办：主动联系学生</strong></p><label>站内留言<textarea class="review-message" maxlength="800">你好，我是留德小栈文书老师。已收到你的订单，我会核对文书。请回复确认目标高校、专业及最晚提交日期；如有学校的最新文书要求，也请告诉我。</textarea></label><button class="review-contact">发送给本订单学生</button>` : '';
       const delivery=review && order.status==='REVIEWING' ? `<fieldset><legend>交付带标注的人工核对版</legend><label>PDF（最多 8 MB）<input type="file" class="review-file" accept=".pdf,application/pdf"></label><label>核对说明（学生可见）<textarea class="review-note" maxlength="600" placeholder="本次核对内容、仍需学生确认的事实和提交要求"></textarea></label><label><input type="checkbox" class="review-marked">已完成人工核对，并在文件内标注核对状态</label><button class="review-deliver" ${order.reviewContact?'':'disabled'}>上传并交付</button></fieldset>` : '';
-      return `<article class="card${order.id===target?' focused-order':''}" data-order="${escapeHtml(order.id)}" data-revision="${order.revision}"><h3>${order.testMode?'【内部模拟 · 未扣款】':''}${escapeHtml(order.title)} · ¥${(order.amountFen/100).toFixed(2)}</h3><p>${escapeHtml(labels[order.status]||order.status)}</p><p class="fine-print">订单 ${escapeHtml(order.id)} · 账号 ${escapeHtml(order.owner)}</p><details><summary>查看学生授权资料</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere">${escapeHtml(JSON.stringify(order.snapshot,null,2))}</pre></details><p>${escapeHtml(order.teacherNote||'')}</p>${alert}${draft}${contact}${delivery}${order.delivery&&order.status==='DELIVERED'?'<p>已交付：'+escapeHtml(order.delivery.label)+'</p>':''}${transitions.length?`<label>处理状态<select class="service-status">${transitions.map(s=>`<option value="${s}">${labels[s]}</option>`).join('')}</select></label><label>处理说明 / 交付内容<textarea class="service-note" maxlength="4000"></textarea></label><button class="service-update" data-id="${escapeHtml(order.id)}" data-revision="${order.revision}">保存处理结果</button>`:''}</article>`;
+      return `<article class="card${order.id===target?' focused-order':''}" id="service-card-${escapeHtml(order.id)}" data-order="${escapeHtml(order.id)}" data-revision="${order.revision}"><h3>${order.testMode?'【内部模拟 · 未扣款】':''}${escapeHtml(order.title)} · ¥${(order.amountFen/100).toFixed(2)}</h3><p>${escapeHtml(labels[order.status]||order.status)}</p><p class="fine-print">订单 ${escapeHtml(order.id)} · 账号 ${escapeHtml(order.owner)}</p>${!dossier && order.paymentId && order.status!=="AWAITING_PAYMENT"?`<p><a href="${orderHash(order.id)}">查看学生档案</a></p>`:""}<p>${escapeHtml(order.teacherNote||'')}</p>${alert}${draft}${contact}${delivery}${order.delivery&&order.status==='DELIVERED'?'<p>已交付：'+escapeHtml(order.delivery.label)+'</p>':''}${transitions.length?`<label>处理状态<select class="service-status">${transitions.map(s=>`<option value="${s}">${labels[s]}</option>`).join('')}</select></label><label>处理说明 / 交付内容<textarea class="service-note" maxlength="4000"></textarea></label><button class="service-update" data-id="${escapeHtml(order.id)}" data-revision="${order.revision}">保存处理结果</button>`:''}</article>`;
     }).join('')||'<p>暂无服务订单。</p>';
-    if(target)$('serviceOrdersList').querySelector('.focused-order')?.scrollIntoView({block:'start'});
+    if(target && changed)$('dossierDetail').scrollIntoView({block:'start'});
     const payload = await api("/api/mp/admin/payment-orders");
+    if(token!==state.token||requestId!==state.dossierLoadId)return;
     const statusLabels = { PAID: "已支付", PENDING: "待确认", CREATED: "创建中", CREATE_FAILED: "创建失败" };
     $("paymentsList").innerHTML = (payload.records || []).map((item) => `<article class="card"><div class="card-head"><h3>${escapeHtml(item.productTitle || item.productId || "支付订单")}</h3><span class="badge">${escapeHtml(statusLabels[item.status] || item.status || "未知")}</span></div><p class="meta">金额：${escapeHtml(item.priceText || "-")} · 用户标识：${escapeHtml(item.storageKey || "-")}</p><p class="meta">商户订单号：${escapeHtml(item.outTradeNo || "-")}</p><p class="meta">创建：${escapeHtml(item.createdAt || "-")}${item.paidAt ? ` · 支付：${escapeHtml(item.paidAt)}` : ""}</p></article>`).join("") || '<p class="meta">暂无支付订单。</p>';
   }
@@ -373,7 +441,7 @@
     state.role = session.role;
     sessionStorage.setItem("liude_admin_token", state.token);
     showApp(true);
-    const resource = location.hash === "#catalog" ? "catalog" : orderFromHash() ? "payments" : "courses";
+    const resource = location.hash === "#catalog" ? "catalog" : location.hash === "#payments" || orderFromHash() ? "payments" : "courses";
     document.querySelectorAll(".view").forEach(item => item.classList.add("hidden"));
     document.querySelectorAll(".tab").forEach(item => item.classList.toggle("active", item.dataset.tab === resource));
     $(`${resource}View`).classList.remove("hidden");
@@ -397,13 +465,21 @@
     return location.hash.match(/^#payments\/(svc_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/)?.[1]||"";
   }
   window.addEventListener("hashchange",()=>{
-    if(!state.role||!state.token||!orderFromHash())return;
+    if(!state.role||!state.token||!(orderFromHash() || location.hash==="#payments"))return;
     document.querySelector('.tab[data-tab="payments"]').click();
   });
 
   function logout() {
     state.token = "";
     state.courses = [];
+    state.dossiers=[];
+    state.dossierSelected=null;
+    state.dossierShown="";
+    $('dossierSearch').value="";
+    $('dossierList').textContent="";
+    $('dossierDetail').textContent="";
+    $('serviceOrdersList').textContent="";
+    $('paymentsList').textContent="";
     sessionStorage.removeItem("liude_admin_token");
     $("catalogFrame").src = "about:blank";
     showApp(false);
@@ -431,6 +507,8 @@
   $("loginButton").addEventListener("click", login);
   $("tokenInput").addEventListener("keydown", (event) => { if (event.key === "Enter") login(); });
   $("logoutButton").addEventListener("click", logout);
+  $("dossierSearch").addEventListener("input", renderDossierDirectory);
+  $("dossierMode").addEventListener("change", renderDossierDirectory);
   window.addEventListener("message", event => {
     if(event.origin===location.origin && event.source===$("catalogFrame").contentWindow && event.data?.type==="catalog-auth-required") {
       logout(); $("loginMessage").textContent="资料库登录已失效，请重新输入口令。";
@@ -456,16 +534,24 @@
   $("courseVideoUrl").addEventListener("input", () => setVideoStatus({}));
   $("courseForm").addEventListener("submit", (event) => saveCourse(event).catch((error) => setMessage(error.message)));
   document.addEventListener("click", (event) => {
+    const focusOrder=event.target.closest('.focus-service-order');
+    if(focusOrder){
+      const card=$('service-card-'+focusOrder.dataset.order);
+      card?.scrollIntoView({block:'start'});
+      return;
+    }
     const draftButton=event.target.closest('.review-draft-download,.review-draft-generate,.review-reminder-retry');
     if(draftButton){
-      const id=draftButton.closest('article').dataset.order;
+      const id=draftButton.dataset.order || draftButton.closest('article')?.dataset.order;
+      if(!id)return;
       draftButton.disabled=true;
       (async()=>{
         if(draftButton.classList.contains('review-draft-download')){
           const res=await fetch('/api/mp/admin/service-orders/draft?id='+encodeURIComponent(id),{headers:{Authorization:`Bearer ${state.token}`}});
           if(!res.ok){const data=await res.json().catch(()=>({}));throw new Error(data.error||'暂无法下载初稿');}
           const url=URL.createObjectURL(await res.blob());
-          const link=document.createElement('a');link.href=url;link.download='文书初稿-待人工核对.docx';
+          const link=document.createElement('a');link.href=url;
+          link.download=(draftButton.dataset.document==='cv'?'留德简历':draftButton.dataset.document==='motivation'?'动机信':'文书')+'初稿-待人工核对.docx';
           document.body.append(link);link.click();link.remove();
           setTimeout(()=>URL.revokeObjectURL(url),60000);
           setMessage('已下载初稿，请在 Word 中编辑。',true);
