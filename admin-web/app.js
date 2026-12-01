@@ -215,8 +215,8 @@
     renderDossierDirectory();
     renderDossierDetail(dossier);
     if(selected?.error)$('dossierDetail').textContent=selected.error.message;
-    const labels={AWAITING_PAYMENT:'未付款',PAID:'已付款，待处理',REVIEWING:'老师核对中',NEEDS_INFO:'待学生补充',DELIVERED:'已交付',REFUND_REQUESTED:'退款申请待处理'};
-    const priority={PAID:0,REVIEWING:1,NEEDS_INFO:2,DELIVERED:3,REFUND_REQUESTED:4,AWAITING_PAYMENT:5};
+    const labels={AWAITING_PAYMENT:'未付款',PAID:'已付款，待处理',REVIEWING:'老师核对中',NEEDS_INFO:'待学生补充',DELIVERED:'已交付',REFUND_REQUESTED:'退款申请待处理',TEST_CANCELED:'测试订单已撤销'};
+    const priority={PAID:0,REVIEWING:1,NEEDS_INFO:2,DELIVERED:3,REFUND_REQUESTED:4,AWAITING_PAYMENT:5,TEST_CANCELED:6};
     const selectedIds=new Set(dossier?.orders.map(order=>order.id)||[]);
     const records=(services.records||[]).filter(order=>!dossier||selectedIds.has(order.id)).sort((a,b)=>Number(b.id===target)-Number(a.id===target)||(priority[a.status]??9)-(priority[b.status]??9)||String(b.createdAt).localeCompare(String(a.createdAt)));
     $('serviceOrdersList').innerHTML=records.map(order=>{
@@ -226,13 +226,16 @@
       const canGenerate=['NEEDS_GENERATION','FAILED'].includes(order.draftState)&&order.status!=='DELIVERED';
       const draft=workOrder?`<p><strong>自动初稿：</strong>${draftState||'未准备'}</p>${order.draftState==='READY'?'<button class="review-draft-download">下载可编辑初稿 Word</button>':canGenerate?'<button class="review-draft-generate">生成完整初稿</button>':''}`:'';
       const reminder=order.reviewReminder;
-      const reminderState={SENT:'已发送',PENDING:'等待发送',SENDING:'发送中',RETRYING:'失败后等待重试',FAILED:'发送失败'}[reminder?.state];
+      const reminderState={SENT:'已发送',PENDING:'等待发送',SENDING:order.status==='TEST_CANCELED'?'撤销前已发起，送达状态未确认':'发送中',RETRYING:'失败后等待重试',FAILED:'发送失败',CANCELED:'已停止'}[reminder?.state];
       const reminderConfigured=order.testMode?services.testReviewRemindersConfigured:services.reviewRemindersConfigured;
-      const alert=reminder?`<p class="fine-print">${order.testMode?'测试群提醒':'文书群提醒'}：${reminder.state!=='SENT'&&!reminderConfigured?'机器人尚未配置':reminderState}${reminder.state==='FAILED'&&reminderConfigured?' <button class="review-reminder-retry">重新发送提醒</button>':''}</p>`:'';
+      const alert=reminder?`<p class="fine-print">${order.testMode?'测试群提醒':'文书群提醒'}：${order.status!=='TEST_CANCELED'&&reminder.state!=='SENT'&&!reminderConfigured?'机器人尚未配置':reminderState}${reminder.state==='FAILED'&&reminderConfigured?' <button class="review-reminder-retry">重新发送提醒</button>':''}</p>`:'';
+      const cancel=services.canCancelTestOrders && order.testMode && order.status!=='TEST_CANCELED'
+        ? '<p><button class="danger-button cancel-test-order" type="button">撤销测试订单</button></p>'
+        : order.status==='TEST_CANCELED' ? `<p class="fine-print">已撤销 · ${escapeHtml(displayDate(order.testCanceledAt))} · 保留测试记录，不触发退款。</p>` : '';
       const transitions=({PAID:['REVIEWING','REFUND_REQUESTED'],REVIEWING:['NEEDS_INFO','DELIVERED','REFUND_REQUESTED'],NEEDS_INFO:['REVIEWING','REFUND_REQUESTED'],DELIVERED:['REVIEWING','REFUND_REQUESTED']}[order.status]||[]).filter(status=>!review||status!=='DELIVERED');
       const contact=review && ['PAID','REVIEWING','NEEDS_INFO'].includes(order.status) ? order.reviewContact ? '<p>已向学生发出站内联系，请在客服消息中继续沟通。</p>' : `<p><strong>待办：主动联系学生</strong></p><label>站内留言<textarea class="review-message" maxlength="800">你好，我是留德小栈文书老师。已收到你的订单，我会核对文书。请回复确认目标高校、专业及最晚提交日期；如有学校的最新文书要求，也请告诉我。</textarea></label><button class="review-contact">发送给本订单学生</button>` : '';
       const delivery=review && order.status==='REVIEWING' ? `<fieldset><legend>交付带标注的人工核对版</legend><label>PDF（最多 8 MB）<input type="file" class="review-file" accept=".pdf,application/pdf"></label><label>核对说明（学生可见）<textarea class="review-note" maxlength="600" placeholder="本次核对内容、仍需学生确认的事实和提交要求"></textarea></label><label><input type="checkbox" class="review-marked">已完成人工核对，并在文件内标注核对状态</label><button class="review-deliver" ${order.reviewContact?'':'disabled'}>上传并交付</button></fieldset>` : '';
-      return `<article class="card${order.id===target?' focused-order':''}" id="service-card-${escapeHtml(order.id)}" data-order="${escapeHtml(order.id)}" data-revision="${order.revision}"><h3>${order.testMode?'【内部模拟 · 未扣款】':''}${escapeHtml(order.title)} · ¥${(order.amountFen/100).toFixed(2)}</h3><p>${escapeHtml(labels[order.status]||order.status)}</p><p class="fine-print">订单 ${escapeHtml(order.id)} · 账号 ${escapeHtml(order.owner)}</p>${!dossier && order.paymentId && order.status!=="AWAITING_PAYMENT"?`<p><a href="${orderHash(order.id)}">查看学生档案</a></p>`:""}<p>${escapeHtml(order.teacherNote||'')}</p>${alert}${draft}${contact}${delivery}${order.delivery&&order.status==='DELIVERED'?'<p>已交付：'+escapeHtml(order.delivery.label)+'</p>':''}${transitions.length?`<label>处理状态<select class="service-status">${transitions.map(s=>`<option value="${s}">${labels[s]}</option>`).join('')}</select></label><label>处理说明 / 交付内容<textarea class="service-note" maxlength="4000"></textarea></label><button class="service-update" data-id="${escapeHtml(order.id)}" data-revision="${order.revision}">保存处理结果</button>`:''}</article>`;
+      return `<article class="card${order.id===target?' focused-order':''}" id="service-card-${escapeHtml(order.id)}" data-order="${escapeHtml(order.id)}" data-revision="${order.revision}"><h3>${order.testMode?'【内部模拟 · 未扣款】':''}${escapeHtml(order.title)} · ¥${(order.amountFen/100).toFixed(2)}</h3><p>${escapeHtml(labels[order.status]||order.status)}</p><p class="fine-print">订单 ${escapeHtml(order.id)} · 账号 ${escapeHtml(order.owner)}</p>${!dossier && order.paymentId && !["AWAITING_PAYMENT","TEST_CANCELED"].includes(order.status)?`<p><a href="${orderHash(order.id)}">查看学生档案</a></p>`:""}<p>${escapeHtml(order.teacherNote||'')}</p>${alert}${draft}${contact}${delivery}${cancel}${order.delivery&&order.status==='DELIVERED'?'<p>已交付：'+escapeHtml(order.delivery.label)+'</p>':''}${transitions.length?`<label>处理状态<select class="service-status">${transitions.map(s=>`<option value="${s}">${labels[s]}</option>`).join('')}</select></label><label>处理说明 / 交付内容<textarea class="service-note" maxlength="4000"></textarea></label><button class="service-update" data-id="${escapeHtml(order.id)}" data-revision="${order.revision}">保存处理结果</button>`:''}</article>`;
     }).join('')||'<p>暂无服务订单。</p>';
     if(target && changed)$('dossierDetail').scrollIntoView({block:'start'});
     const payload = await api("/api/mp/admin/payment-orders");
@@ -534,6 +537,19 @@
   $("courseVideoUrl").addEventListener("input", () => setVideoStatus({}));
   $("courseForm").addEventListener("submit", (event) => saveCourse(event).catch((error) => setMessage(error.message)));
   document.addEventListener("click", (event) => {
+    const cancelOrder=event.target.closest('.cancel-test-order');
+    if(cancelOrder){
+      const card=cancelOrder.closest('article'), id=card.dataset.order, revision=Number(card.dataset.revision);
+      if(!confirm('撤销这笔内部测试订单？已发送或正在发送的通知不能撤回，测试历史保留，不涉及真实扣款或退款。'))return;
+      cancelOrder.disabled=true;
+      (async()=>{
+        await api('/api/mp/admin/service-orders/cancel-test',{method:'POST',body:JSON.stringify({id,revision,confirmed:true})});
+        if(orderFromHash()===id) history.replaceState(null,'','#payments');
+        await loadPayments();
+        setMessage('测试订单已撤销，可重新下单测试。',true);
+      })().catch(error=>setMessage(error.message)).finally(()=>{cancelOrder.disabled=false;});
+      return;
+    }
     const focusOrder=event.target.closest('.focus-service-order');
     if(focusOrder){
       const card=$('service-card-'+focusOrder.dataset.order);

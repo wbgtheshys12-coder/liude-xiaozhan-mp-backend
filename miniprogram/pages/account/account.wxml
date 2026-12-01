@@ -41,7 +41,7 @@
           <text class="order-title">{{item.title}}</text>
           <text wx:if="{{item.testMode}}" class="account-mode test">内部测试</text>
         </view>
-        <text class="service-state {{item.status == 'DELIVERED' ? 'complete' : ''}}">{{item.status == 'AWAITING_PAYMENT' ? '待付款' : item.status == 'PAID' ? (item.testMode ? '模拟付款成功，未扣款' : '已付款，待处理') : item.status == 'REVIEWING' ? '老师核对中' : item.status == 'NEEDS_INFO' ? '待补充资料' : item.status == 'DELIVERED' ? '已交付' : '退款申请待处理'}}</text>
+        <text class="service-state {{item.status == 'DELIVERED' ? 'complete' : ''}}">{{item.status == 'TEST_CANCELED' ? '测试订单已撤销' : item.status == 'AWAITING_PAYMENT' ? '待付款' : item.status == 'PAID' ? (item.testMode ? '模拟付款成功，未扣款' : '已付款，待处理') : item.status == 'REVIEWING' ? '老师核对中' : item.status == 'NEEDS_INFO' ? '待补充资料' : item.status == 'DELIVERED' ? '已交付' : '退款申请待处理'}}</text>
         <text class="tip">{{item.testMode ? '参考标价：' + item.priceText + ' · 不扣款' : '订单金额：' + item.priceText}}</text>
         <text wx:if="{{item.teacherNote}}" class="tip">{{item.teacherNote}}</text>
         <view class="service-order-actions">
@@ -52,7 +52,9 @@
             <view class="reviewed-note"><text class="product-title">{{item.delivery.label}}</text><text class="tip">核对说明：{{item.delivery.note}}</text></view>
             <button class="ui-cta" hover-class="ui-pressed" data-id="{{item.id}}" disabled="{{serviceBusy}}" bindtap="openReviewedFile">下载核对版 PDF</button>
           </block>
-          <button wx:if="{{item.reviewContact}}" class="ui-secondary" hover-class="ui-pressed" bindtap="openReviewMessages">查看老师留言</button>
+          <button wx:if="{{item.reviewContact && item.status != 'TEST_CANCELED'}}" class="ui-secondary" hover-class="ui-pressed" bindtap="openReviewMessages">查看老师留言</button>
+          <button wx:if="{{item.cancelTestEnabled}}" class="ui-secondary" hover-class="ui-pressed" data-id="{{item.id}}" disabled="{{serviceBusy}}" bindtap="cancelTestOrder">撤销测试订单</button>
+          <button wx:if="{{item.testMode && item.status == 'TEST_CANCELED' && serviceCatalog.internalTestCheckout}}" class="ui-secondary" hover-class="ui-pressed" data-id="{{item.id}}" disabled="{{serviceBusy}}" bindtap="retryTestPlan">重新测试此服务</button>
         </view>
       </view>
     </view>

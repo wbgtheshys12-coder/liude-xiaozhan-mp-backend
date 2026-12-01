@@ -14,6 +14,7 @@ const PURCHASE_NOTICE = '购买仅包含订单列明的服务，不影响继续�
 const REVIEW_LABEL = '人工核对版 · 请申请人作最终确认';
 function isReviewOrder(order) {return PLANS.some(plan=>plan.id===order?.productId && plan.review);}
 const ACTIVE_REVIEW=['PAID','REVIEWING','NEEDS_INFO'];
+const CANCELLABLE_TEST_STATES=new Set(['AWAITING_PAYMENT','PAID','REVIEWING','NEEDS_INFO','DELIVERED','REFUND_REQUESTED']);
 function reviewSource(order) {
   const doc=order?.snapshot?.document, tool=order?.productId==='cv_review'?'cv':'motivation';
   if(!doc||doc.type!==tool||!['de','en'].includes(doc.language)||!doc.form||typeof doc.form!=='object'||Array.isArray(doc.form))return null;
@@ -59,6 +60,25 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
     save(records);
     return order;
   }
+  function cancelTestOrder(actor,id,{revision,confirmed,allTestOrders=false}={}){
+    const records=all(),order=records.find(item=>item.id===id && (allTestOrders || item.owner===actor));
+    if(!order)fail('未找到可撤销的测试订单。',404);
+    if(order.testMode!==true)fail('只允许撤销内部测试订单。',403);
+    if(confirmed!==true)fail('请确认撤销这笔测试订单。');
+    if(order.status==='TEST_CANCELED')return order;
+    if(order.revision!==revision)fail('订单已更新，请刷新后重试。',409);
+    if(!CANCELLABLE_TEST_STATES.has(order.status))fail('当前状态不能撤销。',409);
+    const canceledAt=new Date().toISOString();
+    order.testCancellation={by:actor,at:canceledAt,previousStatus:order.status};
+    order.status='TEST_CANCELED';
+    order.revision++;
+    order.updatedAt=canceledAt;
+    if(order.reviewReminder && !['SENT','SENDING'].includes(order.reviewReminder.state)){
+      order.reviewReminder={state:'CANCELED',attempts:order.reviewReminder.attempts};
+    }
+    save(records);
+    return order;
+  }
   function bindCheckout(id,provider,appId,sellerId){
     const records=all(),order=records.find(o=>o.id===id);
     if(!order||order.testMode||order.status!=='AWAITING_PAYMENT')fail('订单当前不可付款。',409);
@@ -72,6 +92,7 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
   function setPaid({id,productId,amountFen,paymentId},testMode=false) {
     const records=all(),order=records.find(o=>o.id===id);if(!order)fail('服务订单不存在。',404);
     if(Boolean(order.testMode)!==testMode)fail('付款环境与订单不一致。',409);
+    if(order.status==='TEST_CANCELED')fail('该测试订单已撤销，请重新下单。',409);
     if(order.productId!==productId||order.amountFen!==amountFen||!paymentId||(order.checkoutProvider==='alipay'&&!paymentId.startsWith('alipay:')))fail('支付订单与服务订单不一致。',409);
     if(records.some(o=>o.id!==id&&o.paymentId===paymentId))fail('支付流水已用于另一订单。',409);
     if(order.paymentId){if(order.paymentId!==paymentId)fail('重复支付请人工核查退款。',409);return order;}
@@ -152,6 +173,7 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
     const rows=all(),order=rows.find(item=>item.id===id);
     if(order?.reviewReminder?.state!=='SENDING'||order.reviewReminder.attempts!==attempts)return;
     order.reviewReminder=success?{state:'SENT',attempts,sentAt:new Date(now).toISOString()}:
+      order.status==='TEST_CANCELED'?{state:'CANCELED',attempts}:
       attempts>=4?{state:'FAILED',attempts}:{state:'RETRYING',attempts,nextAt:now+30000*2**(attempts-1)};
     save(rows);
   }
@@ -179,20 +201,20 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
   }
   function finishReviewDraft(id,jobId,draft){
     const rows=all(),order=rows.find(item=>item.id===id);
-    if(order?.reviewDraft?.jobId!==jobId)return;
+    if(order?.status==='TEST_CANCELED'||order?.reviewDraft?.jobId!==jobId)return;
     order.reviewDraft=draft?{state:'READY',text:draft}:{state:'FAILED'};
     save(rows);
   }
   function publicOrder(order,{staff=false}={}) {
     if(!order)return order;
-    const {delivery,reviewContact,reviewReminder,reviewDraft,sharedRecommendation,...rest}=order;
+    const {delivery,reviewContact,reviewReminder,reviewDraft,sharedRecommendation,testCancellation,...rest}=order;
     const source=staff&&isReviewOrder(order)?reviewSource(order):null;
-    return {...rest,recommendationSharedAt:sharedRecommendation?.sharedAt || null,reviewContact:reviewContact?{sentAt:reviewContact.sentAt}:null,
+    return {...rest,testCanceledAt:testCancellation?.at||null,recommendationSharedAt:sharedRecommendation?.sharedAt || null,reviewContact:reviewContact?{sentAt:reviewContact.sentAt}:null,
       ...(staff?{reviewReminder:reviewReminder&&{state:reviewReminder.state,sentAt:reviewReminder.sentAt},
         draftState:source?.full||reviewDraft?.state==='READY'?'READY':reviewDraft?.state==='GENERATING'&&Date.now()-reviewDraft.startedAt>=1800000?'FAILED':reviewDraft?.state||(source?'NEEDS_GENERATION':'MISSING')}:{snapshot:undefined}),
       delivery:delivery?{label:delivery.label,checkedAt:delivery.checkedAt,note:delivery.note,filename:delivery.filename,size:delivery.size}:null};
   }
   function catalog(){return {ok:true,enabled:enabled(),termsVersion:TERMS_VERSION,purchaseNoticeVersion:PURCHASE_NOTICE_VERSION,contactReminderVersion:CONTACT_REMINDER_VERSION,disclaimer:DISCLAIMER,purchaseNotice:PURCHASE_NOTICE,plans:PLANS.map(p=>({...p,priceText:`¥${(p.amountFen/100).toFixed(2)}`})),notice:'收费方案准备中，不会自动扣款。企业支付宝账号不等于微信小程序支付能力；资料齐备及验收后才开放收款。'};}
-  return {create,owned,find,bindCheckout,paid,simulatePaid,unusedTestRecommendation,useTestRecommendation,update,shareRecommendation,catalog,contact,deliver,readyToDeliver,publicOrder,claimReminder,settleReminder,retryReminder,draftOrder,startReviewDraft,finishReviewDraft,list:owner=>all().filter(o=>owner===undefined||o.owner===owner),file};
+  return {create,owned,find,cancelTestOrder,bindCheckout,paid,simulatePaid,unusedTestRecommendation,useTestRecommendation,update,shareRecommendation,catalog,contact,deliver,readyToDeliver,publicOrder,claimReminder,settleReminder,retryReminder,draftOrder,startReviewDraft,finishReviewDraft,list:owner=>all().filter(o=>owner===undefined||o.owner===owner),file};
 }
 module.exports={createServiceOrders,PLANS,TERMS_VERSION,PURCHASE_NOTICE_VERSION,CONTACT_REMINDER_VERSION,PURCHASE_NOTICE,DISCLAIMER,REVIEW_LABEL,reviewSource};

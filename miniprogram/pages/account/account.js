@@ -75,7 +75,8 @@ Page({
     const serviceOrders=(result?.records||this.data.serviceOrders).map(order=>({
       ...order,
       priceText:`¥${(order.amountFen/100).toFixed(2)}`,
-      checkoutEnabled:Boolean(result)&&Boolean(order.testMode)===Boolean(catalog?.internalTestCheckout)&&paymentProducts.has(order.productId)
+      checkoutEnabled:Boolean(result)&&Boolean(order.testMode)===Boolean(catalog?.internalTestCheckout)&&paymentProducts.has(order.productId),
+      cancelTestEnabled:result?.canCancelTestOrders===true&&order.testMode===true&&order.status!=='TEST_CANCELED'
     }));
     this.setData({serviceCatalog:catalog,serviceOrders,ordersLoading:false,ordersError:!result},()=>{
       const focus=this.focusReviewOrder;
@@ -108,6 +109,31 @@ Page({
     this.setData({serviceBusy:true});
     try{await api.request({url:'/api/mp/service-orders/update',method:'POST',data:{id:order.id,revision:order.revision,snapshot:reviewSnapshot(order.productId,this.data.profile,this.data.serviceNote)}});this.loadServices();wx.showToast({title:order.status==='AWAITING_PAYMENT'?'文书资料已同步':'已补充，待老师处理',icon:'none'});}
     catch(error){wx.showModal({title:'未能保存',content:error.message||'请刷新重试',showCancel:false});}finally{this.setData({serviceBusy:false});}
+  },
+  async cancelTestOrder(event){
+    if(this.data.serviceBusy)return;
+    const order=this.data.serviceOrders.find(item=>item.id===event.currentTarget.dataset.id);
+    if(!order?.cancelTestEnabled)return;
+    this.setData({serviceBusy:true});
+    try{
+      const confirmed=await new Promise(resolve=>wx.showModal({
+        title:'撤销测试订单',
+        content:'撤销后可重新下单测试。测试记录保留；已发送或正在发送的通知不能撤回。不会扣款或退款。',
+        confirmText:'确认撤销',cancelText:'保留订单',success:result=>resolve(result.confirm),fail:()=>resolve(false)
+      }));
+      if(!confirmed)return;
+      await api.request({url:'/api/mp/service-orders/cancel-test',method:'POST',data:{id:order.id,revision:order.revision,confirmed:true}});
+      this.focusReviewOrder=order.id;
+      await this.loadServices();
+      wx.showToast({title:'测试订单已撤销',icon:'success'});
+    }catch(error){wx.showModal({title:'未能撤销测试订单',content:error.message||'请刷新后重试',showCancel:false});}
+    finally{this.setData({serviceBusy:false});}
+  },
+  retryTestPlan(event){
+    const order=this.data.serviceOrders.find(item=>item.id===event.currentTarget.dataset.id);
+    if(order?.testMode!==true||order.status!=='TEST_CANCELED'||!this.data.serviceCatalog?.internalTestCheckout||
+      !this.data.serviceCatalog.plans.some(plan=>plan.id===order.productId&&plan.checkoutEnabled))return;
+    wx.pageScrollTo({selector:`#offer-${order.productId}`,duration:250});
   },
   async shareLatestRecommendation(event){
     if(this.data.serviceBusy)return;

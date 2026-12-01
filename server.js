@@ -1862,6 +1862,11 @@ function canTestServiceCheckout(session) {
   return isStaffMiniSession(session)&&process.env.MP_INTERNAL_TEST_CHECKOUT!=='false';
 }
 
+function canCancelTestServiceOrder(session) {
+  const role=getSessionRoles(session);
+  return role.isAdminWeb || (session?.mode==='user' && (role.isOwner || role.isPlatformAdmin));
+}
+
 function testRecommendationOrder(session) {
   if(!canTestServiceCheckout(session))return null;
   try{return serviceOrders.unusedTestRecommendation(getSessionStorageKey(session));}
@@ -5913,6 +5918,23 @@ const server = http.createServer(async (req, res) => {
     sendJson(res,200,{...catalog,internalTestCheckout,paymentProvider:internalTestCheckout?'internal-test':'alipay',visible:internalTestCheckout||process.env.MP_SERVICE_FRAMEWORK_VISIBLE==='true',plans:catalog.plans.map(p=>({...p,checkoutEnabled:internalTestCheckout||(config.miniReady&&config.products.has(p.id))}))},{'Cache-Control':'private, no-store'});
     return;
   }
+  const staffCancelPath='/api/mp/admin/service-orders/cancel-test';
+  const selfCancelPath='/api/mp/service-orders/cancel-test';
+  if(url.pathname===staffCancelPath||url.pathname===selfCancelPath){
+    const session=requireSession(req,res);if(!session)return;
+    const allTestOrders=getSessionRoles(session).isAdminWeb;
+    const headers={'Cache-Control':'private, no-store'};
+    if(!canCancelTestServiceOrder(session)||(url.pathname===staffCancelPath)!==allTestOrders){sendJson(res,403,{error:'需要相应的管理员权限。'},headers);return;}
+    if(req.method!=='POST'){sendJson(res,405,{error:'不支持的操作。'},headers);return;}
+    try{
+      const body=JSON.parse(await readBody(req)||'{}');
+      if(!body||typeof body.id!=='string'){sendJson(res,400,{error:'订单号无效。'},headers);return;}
+      if(testRecommendationInFlight.has(body.id)){sendJson(res,409,{error:'本次模拟推荐正在生成，请稍后再撤销。'},headers);return;}
+      const order=serviceOrders.cancelTestOrder(getSessionStorageKey(session),body.id,{revision:body.revision,confirmed:body.confirmed,allTestOrders});
+      sendJson(res,200,{ok:true,order:serviceOrders.publicOrder(order) },headers);
+    }catch(error){sendJson(res,error.statusCode||400,{error:error.statusCode?error.message:'撤销失败，请检查订单或稍后重试。'},headers);}
+    return;
+  }
   if(url.pathname==='/api/mp/admin/student-dossiers'){
     const session=requireSession(req,res);if(!session)return;
     const headers={'Cache-Control':'private, no-store'};
@@ -5959,7 +5981,7 @@ const server = http.createServer(async (req, res) => {
           const visible=serviceOrders.publicOrder(order,{staff:admin});
           return compact ? {...visible,snapshot:undefined} : visible;
         });
-        sendJson(res,200,{ok:true,...(admin?{reviewRemindersConfigured:reviewReminders.configured(),testReviewRemindersConfigured:testReviewReminders.configured()}:{}),records},{'Cache-Control':'private, no-store'});return;
+        sendJson(res,200,{ok:true,canCancelTestOrders:canCancelTestServiceOrder(session),...(admin?{reviewRemindersConfigured:reviewReminders.configured(),testReviewRemindersConfigured:testReviewReminders.configured()}:{}),records},{'Cache-Control':'private, no-store'});return;
       }
       if(req.method!=='POST'){sendJson(res,405,{error:'不支持的操作。'});return;}
       if(url.pathname.endsWith('/deliver')){
@@ -6018,6 +6040,7 @@ const server = http.createServer(async (req, res) => {
         const order=serviceOrders.owned(owner,body.id);
         if(session.mode!=='user'){sendJson(res,403,{error:'演示账号不能发起真实支付。'});return;}
         const simulate=url.pathname.endsWith('/simulate-payment');
+        if(order.status==='TEST_CANCELED'){sendJson(res,409,{error:'该测试订单已撤销，请重新下单。'});return;}
         if((order.testMode||simulate)&&(!canTestServiceCheckout(session)||!order.testMode)){sendJson(res,403,{error:'只有已授权的管理员可以模拟自己的测试订单。'});return;}
         if(!order.testMode&&isStaffMiniSession(session)){sendJson(res,403,{error:'管理人员不会发起真实付款。请新建测试订单。'});return;}
         if(!order.testMode&&process.env.MP_SERVICE_FRAMEWORK_VISIBLE!=='true'){sendJson(res,503,{error:'正式收费尚未开放，请勿转账。'});return;}
@@ -6082,6 +6105,7 @@ const server = http.createServer(async (req, res) => {
       recommendationReviewedTranscriptReuseEnabled: true,
       recommendationFileReplayDisabled: true,
       adminStudentDossiersEnabled: true,
+      adminTestOrderCancellationEnabled: true,
       webSeparated: true,
       wechatConfigured: Boolean(WECHAT_APPID && WECHAT_SECRET),
       openLogin: MP_OPEN_LOGIN,

@@ -36,6 +36,22 @@ test('teacher review, supplementary input and delivery follow revision-checked t
   assert.equal(service.list('a')[0].status,'DELIVERED');
   assert.throws(()=>service.update('a',id,{revision:7,snapshot:{}},false));
 });
+test('canceled test review does not retry in-flight notification or store new draft',()=>{
+  let rows=[];
+  const orders=createServiceOrders({file:'synthetic',read:()=>structuredClone(rows),write:(_,next)=>(rows=structuredClone(next),true)});
+  const order=orders.create('owner',{...body,snapshot:{document:{type:'motivation',language:'en',form:{name:'Demo',targetProgram:'X'}}}},{testMode:true});
+  const paid=orders.simulatePaid('owner',order.id);
+  const claim=orders.claimReminder(1,{testMode:true});
+  const job=orders.startReviewDraft(order.id);
+  const canceled=orders.cancelTestOrder('owner',order.id,{confirmed:true,revision:paid.revision});
+  orders.settleReminder(order.id,claim.reviewReminder.attempts,false,2);
+  orders.finishReviewDraft(order.id,job.jobId,'Do not store this');
+  assert.equal(orders.find(order.id).reviewReminder.state,'CANCELED');
+  assert.equal(orders.claimReminder(10000000,{testMode:true}),null);
+  assert.equal(orders.find(order.id).reviewDraft.text,undefined);
+  assert.equal(orders.find(order.id).testCancellation.previousStatus,'PAID');
+  assert.equal(canceled.paymentId,paid.paymentId);
+});
 test('failed persistence never reports a successfully created order',()=>{
   const broken=createServiceOrders({file:'',read:()=>[],write:()=>false});assert.throws(()=>broken.create('a',body),/保存失败/);
 });
