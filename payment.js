@@ -231,6 +231,7 @@ function createPaymentService(options = {}) {
   }
 
   function getProducts() {
+    if(env.MP_SERVICE_PAYMENT_PROVIDER==='wechat')return normalizePaymentProducts(require('./service-orders').PLANS.map(p=>({...p,feature:'serviceOrder'})));
     return normalizePaymentProducts(env.MP_PAYMENT_PRODUCTS_JSON || "{}");
   }
 
@@ -282,7 +283,7 @@ function createPaymentService(options = {}) {
   }
 
   async function callWechat(pathname, method, payload, configuration) {
-    const body = JSON.stringify(payload);
+    const body = method==='GET' ? undefined : JSON.stringify(payload);
     const authorization = buildWechatAuthorization({
       method,
       pathname,
@@ -300,6 +301,7 @@ function createPaymentService(options = {}) {
         "User-Agent": "liude-xiaozhan-miniprogram/1.0",
       },
       body,
+      signal: AbortSignal.timeout(12000),
     });
     const raw = await response.text();
     const responseHeaders = {
@@ -434,7 +436,7 @@ function createPaymentService(options = {}) {
       .map((order) => ({ ...sanitizeOrder(order), storageKey: order.openid ? crypto.createHash("sha256").update(order.openid).digest("hex").slice(0, 16) : "" }));
   }
 
-  async function handleNotification(headers, rawBody, onPaid) {
+  async function handleNotification(headers, rawBody, onPaid, onService) {
     const configuration = getConfiguration();
     const { secrets } = configuration;
     if (!configuration.merchantConfigured || Buffer.byteLength(secrets.apiV3Key, "utf8") !== 32) {
@@ -451,6 +453,11 @@ function createPaymentService(options = {}) {
     const event = JSON.parse(rawBody || "{}");
     const transaction = decryptWechatPayResource(event.resource, secrets.apiV3Key);
     const outTradeNo = String(transaction.out_trade_no || "");
+    if(onService && outTradeNo.startsWith('LDWX')){
+      if(event.event_type!=='TRANSACTION.SUCCESS'||Math.abs(Date.now()/1000-Number(normalizedHeaders['wechatpay-timestamp']))>300||!/^\d+$/.test(normalizedHeaders['wechatpay-timestamp']))throw new Error('Invalid event');
+      await onService(transaction);
+      return {processed:true,outTradeNo};
+    }
     const order = currentOrders(ordersFile).find((item) => item.outTradeNo === outTradeNo);
     if (!order) throw new Error("支付订单不存在，等待重试。");
     if (transaction.mchid !== secrets.mchid || transaction.appid !== appid) throw new Error("支付回调商户或 AppID 不匹配。");
@@ -471,7 +478,12 @@ function createPaymentService(options = {}) {
     return { processed: true, duplicate: false, outTradeNo, order: sanitizeOrder(paidOrder) };
   }
 
-  return { createOrder, getConfiguration, getOrder, getProducts, handleNotification, listOrders, ordersFile };
+  return { createOrder, getConfiguration, getOrder, getProducts, handleNotification, listOrders, ordersFile,
+    async signedRequest(pathname,method,payload){
+      const cfg=getConfiguration();
+      if(!cfg.merchantConfigured)throw new Error('Merchant not configured');
+      return (await callWechat(pathname,method,payload,cfg)).payload;
+    } };
 }
 
 module.exports = {

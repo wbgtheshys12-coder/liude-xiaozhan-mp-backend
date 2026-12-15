@@ -79,6 +79,11 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
     save(records);
     return order;
   }
+  function change(id,mutate){
+    const rows=all(),o=rows.find(x=>x.id===id);
+    if(!o)fail('订单不存在。',404);
+    mutate(o);o.revision++;o.updatedAt=new Date().toISOString();save(rows);return o;
+  }
   function bindCheckout(id,provider,appId,sellerId){
     const records=all(),order=records.find(o=>o.id===id);
     if(!order||order.testMode||order.status!=='AWAITING_PAYMENT')fail('订单当前不可付款。',409);
@@ -118,12 +123,14 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
     const records=all(),order=records.find(o=>o.id===id);if(!order||(!admin&&order.owner!==owner))fail('订单不存在。',404);
     if(body.revision!==order.revision)fail('订单已被更新，请刷新后重试。',409);
     if(admin){
+      if(order.checkoutProvider==='wechat'&&order.productId==='recommendation_10'&&body.status!=='REFUND_REQUESTED')fail('推荐订单由系统自动交付。',409);
       const allowed={PAID:['REVIEWING','REFUND_REQUESTED'],REVIEWING:['NEEDS_INFO','DELIVERED','REFUND_REQUESTED'],NEEDS_INFO:['REVIEWING','REFUND_REQUESTED'],DELIVERED:['REVIEWING','REFUND_REQUESTED']};
       if(!(allowed[order.status]||[]).includes(body.status))fail('不能执行该订单状态变更。',409);
       if(body.status==='DELIVERED'&&isReviewOrder(order))fail('文书订单必须上传带审核标注的 PDF 后交付。',409);
       const note=String(body.note||'').trim();if(!note||note.length>4000)fail('请填写4000字以内处理说明。');
       order.status=body.status;order.teacherNote=note;
     }else{
+      if(order.wxTradeNo&&order.status==='AWAITING_PAYMENT')fail('微信交易已发起，资料不可更改。',409);
       if(!['AWAITING_PAYMENT','NEEDS_INFO'].includes(order.status))fail('当前状态不可修改，联系老师退回补充资料。',409);
       if(!body.snapshot||typeof body.snapshot!=='object'||Array.isArray(body.snapshot)||Buffer.byteLength(JSON.stringify(body.snapshot))>64000)fail('资料格式错误。');
       if(JSON.stringify(order.snapshot?.document)!==JSON.stringify(body.snapshot.document))delete order.reviewDraft;
@@ -207,7 +214,7 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
   }
   function publicOrder(order,{staff=false}={}) {
     if(!order)return order;
-    const {delivery,reviewContact,reviewReminder,reviewDraft,sharedRecommendation,testCancellation,...rest}=order;
+    const {delivery,reviewContact,reviewReminder,reviewDraft,sharedRecommendation,testCancellation,wxPrepay,...rest}=order;
     const source=staff&&isReviewOrder(order)?reviewSource(order):null;
     return {...rest,testCanceledAt:testCancellation?.at||null,recommendationSharedAt:sharedRecommendation?.sharedAt || null,reviewContact:reviewContact?{sentAt:reviewContact.sentAt}:null,
       ...(staff?{reviewReminder:reviewReminder&&{state:reviewReminder.state,sentAt:reviewReminder.sentAt},
@@ -215,6 +222,6 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
       delivery:delivery?{label:delivery.label,checkedAt:delivery.checkedAt,note:delivery.note,filename:delivery.filename,size:delivery.size}:null};
   }
   function catalog(){return {ok:true,enabled:enabled(),termsVersion:TERMS_VERSION,purchaseNoticeVersion:PURCHASE_NOTICE_VERSION,contactReminderVersion:CONTACT_REMINDER_VERSION,disclaimer:DISCLAIMER,purchaseNotice:PURCHASE_NOTICE,plans:PLANS.map(p=>({...p,priceText:`¥${(p.amountFen/100).toFixed(2)}`})),notice:'收费方案准备中，不会自动扣款。企业支付宝账号不等于微信小程序支付能力；资料齐备及验收后才开放收款。'};}
-  return {create,owned,find,cancelTestOrder,bindCheckout,paid,simulatePaid,unusedTestRecommendation,useTestRecommendation,update,shareRecommendation,catalog,contact,deliver,readyToDeliver,publicOrder,claimReminder,settleReminder,retryReminder,draftOrder,startReviewDraft,finishReviewDraft,list:owner=>all().filter(o=>owner===undefined||o.owner===owner),file};
+  return {change,create,owned,find,cancelTestOrder,bindCheckout,paid,simulatePaid,unusedTestRecommendation,useTestRecommendation,update,shareRecommendation,catalog,contact,deliver,readyToDeliver,publicOrder,claimReminder,settleReminder,retryReminder,draftOrder,startReviewDraft,finishReviewDraft,list:owner=>all().filter(o=>owner===undefined||o.owner===owner),file};
 }
 module.exports={createServiceOrders,PLANS,TERMS_VERSION,PURCHASE_NOTICE_VERSION,CONTACT_REMINDER_VERSION,PURCHASE_NOTICE,DISCLAIMER,REVIEW_LABEL,reviewSource};

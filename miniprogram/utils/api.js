@@ -924,6 +924,7 @@ function openPrivacyContract() {
 }
 
 module.exports = {
+  downloadServiceDraft: id=>downloadPrivateFile(`/api/mp/service-orders/draft?id=${encodeURIComponent(id)}`),
   downloadReviewedFile: id=>downloadPrivateFile(`/api/mp/service-orders/reviewed-file?id=${encodeURIComponent(id)}`),
   submitStudentPost: (title,content)=>request({url:"/api/mp/posts/submit",method:"POST",data:{title,content}}),
   clearSession,

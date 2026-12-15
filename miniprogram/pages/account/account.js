@@ -191,6 +191,19 @@ Page({
       this.loadServices();wx.showToast({title:this.data.serviceCatalog?.internalTestCheckout?'已创建测试订单':'已建单，尚未付款',icon:'none'});
     }catch(error){wx.showModal({title:'未能建单',content:error.message||'请稍后重试',showCancel:false});}finally{this.setData({serviceBusy:false});}
   },
+  async checkWechatOrder(event){
+    let status;
+    try{({status}=await api.request({url:'/api/mp/service-orders/sync',method:'POST',data:{id:event.currentTarget.dataset.id}}));}
+    catch(e){status=null;}
+    await this.loadServices();
+    wx.showModal({title:'订单状态',content:status==='PAID'?'已付款，请查看订单服务进度。':status==='CLOSED'?'交易已关闭。':'请核对订单列表。若已扣款但仍显示待付款，请稍后刷新，勿重复支付。',showCancel:false});
+  },
+  async openServiceDraft(event){
+    try{
+      const filePath=await api.downloadServiceDraft(event.currentTarget.dataset.id);
+      wx.openDocument({filePath,fileType:'docx',showMenu:true,fail:()=>wx.showToast({title:'无法打开初稿',icon:'none'})});
+    }catch(e){wx.showToast({title:'初稿暂不可用',icon:'none'});}
+  },
   async checkoutService(event){
     if(this.data.serviceBusy)return;this.setData({serviceBusy:true});
     try{
@@ -202,12 +215,12 @@ Page({
       const confirmed=await new Promise(resolve=>wx.showModal({
         title:test?'内部测试收银台':'付款前确认',
         content:[order.title,order.scope,`订单金额：${order.priceText}`,
-          test?'实际扣款：¥0.00，不跳转支付宝。':'继续只会获取付款链接，不会扣款。',
+          test?'实际扣款：¥0.00，不扣款。':catalog.paymentProvider==='wechat'?'将打开微信支付，核对金额后自行确认。':'继续只会获取付款链接，不会扣款。',
           `免责声明：${catalog.disclaimer}`,catalog.purchaseNotice].filter(Boolean).join('\n'),
-        confirmText:test?'模拟付款':'获取链接',cancelText:'暂不付款',success:r=>resolve(r.confirm),fail:()=>resolve(false)
+        confirmText:test?'模拟付款':catalog.paymentProvider==='wechat'?'微信支付':'获取链接',cancelText:'暂不付款',success:r=>resolve(r.confirm),fail:()=>resolve(false)
       }));
       if(!confirmed)return;
-      const result=await api.request({url:'/api/mp/service-orders/checkout',method:'POST',data:{id,acceptedPurchaseTerms:true,purchaseNoticeVersion:catalog.purchaseNoticeVersion}});
+      const result=await api.request({url:'/api/mp/service-orders/checkout',method:'POST',data:{id,provider:catalog.paymentProvider,acceptedPurchaseTerms:true,purchaseNoticeVersion:catalog.purchaseNoticeVersion}});
       if(result.provider==='internal-test'&&test&&catalog.internalTestCheckout){
         await api.request({url:'/api/mp/service-orders/simulate-payment',method:'POST',data:{id,confirmed:true}});
         this.loadServices();
@@ -215,6 +228,16 @@ Page({
         return;
       }
       if(order?.testMode||this.data.serviceCatalog?.internalTestCheckout)throw new Error('测试模式不会发起真实付款，请刷新订单。');
+      if(result.provider==='wechat'&&catalog.paymentProvider==='wechat'){
+        if(result.payment){
+          try{await requestPayment(result.payment);}
+          catch(err){
+            if(/cancel/i.test(err.errMsg||'')){await this.loadServices();wx.showToast({title:'已取消支付',icon:'none'});return;}
+          }
+        }
+        await this.checkWechatOrder(event);
+        return;
+      }
       if(result.provider!=='alipay'||!/^https:\/\/[^/]+\/checkout\/alipay\?ticket=[\w.-]+$/.test(result.checkoutUrl||''))throw new Error('收银台链接无效，请返回订单重试。');
       wx.showModal({title:'企业支付宝网页收银台',content:'复制付款链接后在独立浏览器打开。链接10分钟内有效，请勿转发。付款后回本页刷新订单，切勿重复付款。',confirmText:'复制链接',success:r=>{
         if(r.confirm)wx.setClipboardData({data:result.checkoutUrl,fail:()=>wx.showToast({title:'复制失败，请重试',icon:'none'})});

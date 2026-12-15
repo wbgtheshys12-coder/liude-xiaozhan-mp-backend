@@ -150,16 +150,31 @@ const paymentService = createPaymentService({
   appid: WECHAT_APPID,
   dataDir: MP_DATA_DIR,
   env: process.env,
-  persistentStorageConfigured,
+  persistentStorageConfigured:process.env.MP_SERVICE_PAYMENT_PROVIDER==='wechat'?paymentDiskReady:persistentStorageConfigured,
 });
 const serviceOrders = createServiceOrders({
   file:path.join(MP_DATA_DIR,'service-orders.jsonl'),
   read:readServiceOrderRecords,
   write:writeServiceOrderRecords,
-  enabled:()=>alipayWeb.configuration().miniReady,
+  enabled:()=>wxServices.selected()?wxServices.ready():alipayWeb.configuration().miniReady,
 });
 const alipayWeb = createAlipayWeb({orders:serviceOrders,readBuffer,durable:externalPersistentDataDirConfigured});
 const reviewReminders=createReviewReminders({orders:serviceOrders});
+function queuePaidDraft(order){
+  if(!OFFLINE_DOCUMENT_TRANSLATION||!reviewSource(order)||reviewSource(order).full)return;
+  try{
+    const {source,jobId,owner}=serviceOrders.startReviewDraft(order.id);
+    offlineDraftQueue=offlineDraftQueue.then(async()=>{
+      const r=await offlineDocumentTranslator.generate({toolKey:source.tool,language:source.language,form:source.form,translationProvider:'offline',documentTranslationConsent:true},owner);
+      serviceOrders.finishReviewDraft(order.id,jobId,r.translationComplete&&r.foreignLanguageReady?r.draft:null);
+    }).catch(()=>{try{serviceOrders.finishReviewDraft(order.id,jobId,null);}catch{}});
+  }catch{console.warn('Paid draft requires staff review');}
+}
+const wxServices=require('./wechat-services').createWechatServices({orders:serviceOrders,payment:paymentService,appid:WECHAT_APPID,ownerOf:createUserStorageKey,durable:externalPersistentDataDirConfigured,onPaid:queuePaidDraft});
+function paidRecommendation(session){
+  if(session?.mode!=='user'||isStaffMiniSession(session))return null;
+  return serviceOrders.list(getSessionStorageKey(session)).find(o=>!o.testMode&&o.status==='PAID'&&o.productId==='recommendation_10'&&o.paymentId?.startsWith('wx:'));
+}
 const testReviewReminders=createReviewReminders({orders:serviceOrders,testMode:true});
 const testRecommendationInFlight=new Set();
 const reviewedFiles=createReviewedFiles({directory:path.join(MP_DATA_DIR,'reviewed-files'),persistent:externalPersistentDataDirConfigured,cos:cosStorage});
@@ -351,6 +366,18 @@ function readBuffer(req, maxBytes) {
   });
 }
 
+function paymentDiskReady(){
+  if(!externalPersistentDataDirConfigured())return false;
+  if(process.env.RENDER!=='true')return true;
+  try{
+    const dir=fs.realpathSync(MP_DATA_DIR);
+    fs.accessSync(dir,fs.constants.W_OK);
+    return fs.readFileSync('/proc/self/mountinfo','utf8').split('\n').some(line=>{
+      const mount=line.split(' ')[4];
+      return mount&&mount!=='/'&&(dir===mount||dir.startsWith(mount+'/'))&&!/ - (tmpfs|overlay|ramfs) /.test(line);
+    });
+  }catch{return false;}
+}
 function externalPersistentDataDirConfigured() {
   return path.resolve(MP_DATA_DIR) !== path.resolve(path.join(__dirname, "data"));
 }
@@ -3721,8 +3748,9 @@ async function handleRecommend(req, res) {
         (body?.recommendationCount !== undefined && ![1,2,3,6,10].includes(Number(body.recommendationCount)))) {
       sendJson(res, 400, {error:"推荐数量无效，请重新选择。"}); return;
     }
-    const candidate=Number(body.recommendationCount)===10?testRecommendationOrder(session):null;
-    if(candidate&&testRecommendationInFlight.has(candidate.id)){sendJson(res,409,{error:'本次模拟推荐正在生成，请稍后查看。'});return;}
+    const candidate=Number(body.recommendationCount)===10?(testRecommendationOrder(session)||paidRecommendation(session)):null;
+    if(wxServices.ready()&&!candidate&&Number(body.recommendationCount||6)>2&&!getEffectiveEntitlements(session).recommendationCount){sendJson(res,402,{error:'免费推荐为 2 所，请选择 2 所或查看已有订单。'});return;}
+    if(candidate&&testRecommendationInFlight.has(candidate.id)){sendJson(res,409,{error:'推荐正在生成，请稍后查看。'});return;}
     if(candidate){testOrder=candidate;testRecommendationInFlight.add(candidate.id);}
     if (!testOrder && requiresPaidRecommendationCount(session, body)) {
       sendJson(res, 402, {
@@ -3734,12 +3762,20 @@ async function handleRecommend(req, res) {
     }
 
     const payload = await localEngine.createRecommendation(body);
-    if(testOrder)serviceOrders.useTestRecommendation(getSessionStorageKey(session),testOrder.id);
+    if(wxServices.ready()&&Array.isArray(payload.recommendations))payload.recommendations=payload.recommendations.slice(0,Number(body.recommendationCount||2));
+    if(testOrder?.testMode)serviceOrders.useTestRecommendation(getSessionStorageKey(session),testOrder.id);
+    else if(testOrder){
+      if(!(payload.recommendations?.length>2&&payload.recommendations.length<=10)){sendJson(res,200,{...payload,notice:'未获得更多匹配项，本次权益已保留。'});return;}
+      serviceOrders.change(testOrder.id,o=>{
+        if(o.status!=='PAID'||o.owner!==getSessionStorageKey(session))throw new Error('Order changed');
+        o.status='DELIVERED';o.recommendationResult=payload.recommendations;
+      });
+    }
     recordUsage(session, "recommendation.generate", {
       count: Array.isArray(payload.recommendations) ? payload.recommendations.length : 0,
       hasTranscript: Boolean(body.transcriptFile || body.transcriptRows?.length || body.transcriptText),
     });
-    sendJson(res, 200, testOrder?{...payload,internalTest:true}:payload);
+    sendJson(res, 200, testOrder?.testMode?{...payload,internalTest:true}:payload);
   } catch (error) {
     if (isJsonParseError(error)) {
       sendBadJson(res);
@@ -5770,8 +5806,8 @@ function handlePaymentStatus(req, res) {
     message: copy.message,
     checklist: payment.checks.map(({ key, label, complete, sensitive }) => ({ key, label, complete, sensitive })),
     missingKeys: payment.missingKeys,
-    products: payment.products,
-    entitlements: getEffectiveEntitlements(session),
+    products: payment.products.filter(p=>p.feature!=='serviceOrder'),
+    entitlements: {...getEffectiveEntitlements(session),...(paidRecommendation(session)?{recommendationCount:true}:{})},
     internalTestCheckout:canTestServiceCheckout(session),
     testRecommendationReady:Boolean(testRecommendationOrder(session)),
   });
@@ -5833,7 +5869,7 @@ async function handlePaymentNotification(req, res) {
     const result = await paymentService.handleNotification(req.headers, rawBody, ({ openid, feature, order }) => {
       if(feature==='serviceOrder')serviceOrders.paid({id:order.clientRequestId,productId:order.productId,amountFen:order.amountFen,paymentId:order.outTradeNo});
       else grantUserEntitlement(openid, feature);
-    });
+    },wxServices.settle);
     sendJson(res, 200, { code: "SUCCESS", message: "成功", processed: result.processed });
   } catch (error) {
     console.error("payment notification failed:", error.message);
@@ -5915,7 +5951,8 @@ const server = http.createServer(async (req, res) => {
   if(url.pathname==='/api/mp/services/catalog'&&req.method==='GET'){
     const config=alipayWeb.configuration(),catalog=serviceOrders.catalog();
     const internalTestCheckout=canTestServiceCheckout(getSession(req));
-    sendJson(res,200,{...catalog,internalTestCheckout,paymentProvider:internalTestCheckout?'internal-test':'alipay',visible:internalTestCheckout||process.env.MP_SERVICE_FRAMEWORK_VISIBLE==='true',plans:catalog.plans.map(p=>({...p,checkoutEnabled:internalTestCheckout||(config.miniReady&&config.products.has(p.id))}))},{'Cache-Control':'private, no-store'});
+    const wechat=wxServices.selected(),live=wxServices.ready();
+    sendJson(res,200,{...catalog,internalTestCheckout,paymentProvider:internalTestCheckout?'internal-test':wechat?'wechat':'alipay',notice:wechat?(live?'微信支付，按单购买，不自动续费。':'正式收款尚未开放。'):catalog.notice,visible:internalTestCheckout||process.env.MP_SERVICE_FRAMEWORK_VISIBLE==='true',plans:catalog.plans.map(p=>({...p,checkoutEnabled:internalTestCheckout||(wechat?live:config.miniReady&&config.products.has(p.id))}))},{'Cache-Control':'private, no-store'});
     return;
   }
   const staffCancelPath='/api/mp/admin/service-orders/cancel-test';
@@ -5948,13 +5985,14 @@ const server = http.createServer(async (req, res) => {
     sendJson(res,200,{ok:true,dossier},headers);return;
   }
   const reviewPaths=['/api/mp/admin/service-orders/contact','/api/mp/admin/service-orders/deliver','/api/mp/admin/service-orders/draft','/api/mp/admin/service-orders/reminder/retry','/api/mp/service-orders/reviewed-file','/api/mp/service-orders/recommendation'];
-  if([...reviewPaths,'/api/mp/service-orders','/api/mp/service-orders/checkout','/api/mp/service-orders/simulate-payment','/api/mp/service-orders/update','/api/mp/admin/service-orders'].includes(url.pathname)){
+  if([...reviewPaths,'/api/mp/service-orders/draft','/api/mp/service-orders/sync','/api/mp/admin/service-orders/refund','/api/mp/service-orders','/api/mp/service-orders/checkout','/api/mp/service-orders/simulate-payment','/api/mp/service-orders/update','/api/mp/admin/service-orders'].includes(url.pathname)){
     const session=requireSession(req,res);if(!session)return;
     const admin=url.pathname.startsWith('/api/mp/admin/service-orders');
     if(admin&&!isAdminSession(session)){sendJson(res,403,{error:'需要后台管理权限。'});return;}
     try{
       const owner=getSessionStorageKey(session);
       if(req.method==='GET'&&url.pathname.endsWith('/draft')){
+        if(!admin)serviceOrders.owned(owner,url.searchParams.get('id'));
         const order=serviceOrders.draftOrder(url.searchParams.get('id'));
         const source=reviewSource(order);
         const text=order.reviewDraft?.state==='READY'?order.reviewDraft.text:source?.full;
@@ -5979,6 +6017,8 @@ const server = http.createServer(async (req, res) => {
         const compact=admin&&url.searchParams.get('compact')==='1';
         const records=serviceOrders.list(admin?undefined:owner).map(order=>{
           const visible=serviceOrders.publicOrder(order,{staff:admin});
+          if(!admin&&order.paymentId&&['PAID','REVIEWING','NEEDS_INFO','DELIVERED'].includes(order.status))visible.canDownloadDraft=Boolean(reviewSource(order)?.full||order.reviewDraft?.state==='READY');
+          if(order.status!=='DELIVERED')delete visible.recommendationResult;
           return compact ? {...visible,snapshot:undefined} : visible;
         });
         sendJson(res,200,{ok:true,canCancelTestOrders:canCancelTestServiceOrder(session),...(admin?{reviewRemindersConfigured:reviewReminders.configured(),testReviewRemindersConfigured:testReviewReminders.configured()}:{}),records},{'Cache-Control':'private, no-store'});return;
@@ -6002,6 +6042,15 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const body=JSON.parse(await readBody(req)||'{}');let result;
+      if(url.pathname.endsWith('/sync')){
+        const order=await wxServices.sync(serviceOrders.owned(owner,body.id));
+        sendJson(res,200,{ok:true,status:order.status});return;
+      }
+      if(url.pathname.endsWith('/refund')){
+        if(!getSessionRoles(session).isAdminWeb||process.env.MP_WECHAT_REFUNDS_ENABLED!=='true'){sendJson(res,403,{error:'暂未授权后台退款，请由财务核对。'});return;}
+        const order=await wxServices.refund(body.id,body.revision,body.confirmed);
+        sendJson(res,200,{ok:true,status:order.status});return;
+      }
       if(url.pathname.endsWith('/reminder/retry')){
         const worker=serviceOrders.find(body.id)?.testMode?testReviewReminders:reviewReminders;
         if(!worker.configured()){sendJson(res,503,{error:'对应文书群机器人尚未配置。'});return;}
@@ -6060,6 +6109,12 @@ const server = http.createServer(async (req, res) => {
           if(order.status!=='AWAITING_PAYMENT'){sendJson(res,409,{error:'当前测试订单无需重复付款。'});return;}
           sendJson(res,200,{ok:true,provider:'internal-test',amountFen:order.amountFen,title:order.title},{'Cache-Control':'no-store'});return;
         }
+        if(wxServices.selected()){
+          if(body.provider!=='wechat'){sendJson(res,409,{error:'请更新微信小程序后付款。'});return;}
+          if(order.productId==='cv_review')verifyCvTimeline({toolKey:'cv',cvTimelinePolicy:1,form:reviewSource(order).form});
+          if(order.productId!=='recommendation_10'&&(!reviewReminders.configured()||!OFFLINE_DOCUMENT_TRANSLATION)){sendJson(res,503,{error:'文书服务尚未就绪，请稍后再试。'});return;}
+          sendJson(res,200,{ok:true,...await wxServices.checkout(order,session.openid)},{'Cache-Control':'no-store'});return;
+        }
         sendJson(res,200,{ok:true,provider:'alipay',checkoutUrl:alipayWeb.makeLink(order)},{'Cache-Control':'no-store'});return;
       }
       sendJson(res,200,{ok:true,...(result.payment?result:{order:serviceOrders.publicOrder(result)})},{'Cache-Control':'no-store'});
@@ -6096,6 +6151,8 @@ const server = http.createServer(async (req, res) => {
       ok: true,
       service: "liude-xiaozhan-miniprogram-backend",
       releaseVersion: "20260906-review-qa-final",
+      wechatServiceOrdersV1:true,
+      wechatServiceCheckoutReady:wxServices.ready(),
       deployCommit: String(process.env.RENDER_GIT_COMMIT || "").slice(0, 40),
       aboutPosterAvailable: fs.existsSync(path.join(__dirname, "assets", "about-us-20260830.jpg")),
       engine: "mini-program-standalone",
