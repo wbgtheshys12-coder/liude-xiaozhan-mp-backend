@@ -170,6 +170,36 @@ const journal=process.env.MP_ORDER_STORAGE==='cos-v1'?require('./cos-order-journ
   cos:cosStorage,secret:process.env.MP_ORDER_ENCRYPTION_KEY,options:orderOptions
 }):null;
 const serviceOrders=journal?journal.orders:createServiceOrders(orderOptions);
+let orderProbe='idle';
+async function checkOrderStorage(){
+  if(journal||!cosStorage.active||process.env.MP_PAYMENT_ENABLED==='true'||process.env.RENDER!=='true')return;
+  const {createJournal}=require('./cos-order-journal');
+  const root='payment-verification/'+crypto.randomUUID()+'/';
+  const keys=new Set();
+  let step='init';
+  const cos={active:true,assertUnversioned:()=>cosStorage.assertUnversioned(),
+    putOnce:(k,b)=>{keys.add(k);return cosStorage.putOnce(root+k,b);},
+    getBuffer:k=>cosStorage.getBuffer(root+k),
+    remove:async k=>{await cosStorage.remove(root+k);keys.delete(k);},
+    journalKeys:k=>cosStorage.journalKeys(root+k)};
+  const secret=crypto.randomBytes(32).toString('hex');
+  const make=()=>createJournal({cos,secret,options:{seed:async()=>[]}});
+  orderProbe='running';
+  try{
+    const first=make();
+    await first.init();
+    step='write';
+    const record=await first.orders.create('synthetic',{clientRequestId:'probe-order',termsVersion:require('./service-orders').TERMS_VERSION,acceptedTerms:true,shareWithTeacher:true,productId:'recommendation_10',snapshot:{}},{testMode:true});
+    step='restore';
+    const second=make();
+    await second.init();
+    if(second.orders.find(record.id)?.status!=='AWAITING_PAYMENT')throw Error();
+    orderProbe='verified';
+  }catch(e){orderProbe=step+'-failed-'+Number(e.statusCode||0);}
+  finally{
+    for(const k of keys)try{await cosStorage.remove(root+k);}catch{orderProbe='cleanup-failed';}
+  }
+}
 const alipayWeb = createAlipayWeb({orders:serviceOrders,readBuffer,durable:externalPersistentDataDirConfigured});
 const reviewReminders=createReviewReminders({orders:serviceOrders});
 async function queuePaidDraft(order){
@@ -6169,6 +6199,7 @@ const server = http.createServer(async (req, res) => {
       releaseVersion: "20260906-review-qa-final",
       wechatServiceOrdersV1:true,
       cosOrderJournal:journal?(journal.ready()?'ready':'unavailable'):'disabled',
+      orderProbe,
       wechatServiceCheckoutReady:wxServices.ready(),
       deployCommit: String(process.env.RENDER_GIT_COMMIT || "").slice(0, 40),
       aboutPosterAvailable: fs.existsSync(path.join(__dirname, "assets", "about-us-20260830.jpg")),
@@ -6576,6 +6607,7 @@ initializeCosPersistence()
   })
   .finally(() => {
     server.listen(PORT, () => {
+      void checkOrderStorage().catch(()=>{orderProbe='failed';});
       const reminderTimer=setInterval(()=>{
         for(const worker of [reviewReminders,testReviewReminders])void worker.tick().catch(()=>console.warn("Review reminder state could not be updated"));
       },5000);
