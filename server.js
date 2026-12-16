@@ -152,25 +152,37 @@ const paymentService = createPaymentService({
   env: process.env,
   persistentStorageConfigured:process.env.MP_SERVICE_PAYMENT_PROVIDER==='wechat'?paymentDiskReady:persistentStorageConfigured,
 });
-const serviceOrders = createServiceOrders({
+const orderOptions = {
   file:path.join(MP_DATA_DIR,'service-orders.jsonl'),
   read:readServiceOrderRecords,
   write:writeServiceOrderRecords,
   enabled:()=>wxServices.selected()?wxServices.ready():alipayWeb.configuration().miniReady,
-});
+  async seed(){
+    const key=cosMetadataKey(orderOptions.file);
+    if(!(await cosStorage.head(key)).exists){
+      if(process.env.MP_ORDER_ALLOW_EMPTY_SEED!=='true')throw Error('Missing order backup');
+      return [];
+    }
+    return (await cosStorage.getBuffer(key)).toString('utf8').split(/\r?\n/).filter(Boolean).map(s=>JSON.parse(s));
+  }
+};
+const journal=process.env.MP_ORDER_STORAGE==='cos-v1'?require('./cos-order-journal').createJournal({
+  cos:cosStorage,secret:process.env.MP_ORDER_ENCRYPTION_KEY,options:orderOptions
+}):null;
+const serviceOrders=journal?journal.orders:createServiceOrders(orderOptions);
 const alipayWeb = createAlipayWeb({orders:serviceOrders,readBuffer,durable:externalPersistentDataDirConfigured});
 const reviewReminders=createReviewReminders({orders:serviceOrders});
-function queuePaidDraft(order){
+async function queuePaidDraft(order){
   if(!OFFLINE_DOCUMENT_TRANSLATION||!reviewSource(order)||reviewSource(order).full)return;
   try{
-    const {source,jobId,owner}=serviceOrders.startReviewDraft(order.id);
+    const {source,jobId,owner}=await serviceOrders.startReviewDraft(order.id);
     offlineDraftQueue=offlineDraftQueue.then(async()=>{
       const r=await offlineDocumentTranslator.generate({toolKey:source.tool,language:source.language,form:source.form,translationProvider:'offline',documentTranslationConsent:true},owner);
-      serviceOrders.finishReviewDraft(order.id,jobId,r.translationComplete&&r.foreignLanguageReady?r.draft:null);
-    }).catch(()=>{try{serviceOrders.finishReviewDraft(order.id,jobId,null);}catch{}});
+      await serviceOrders.finishReviewDraft(order.id,jobId,r.translationComplete&&r.foreignLanguageReady?r.draft:null);
+    }).catch(async()=>{try{await serviceOrders.finishReviewDraft(order.id,jobId,null);}catch{}});
   }catch{console.warn('Paid draft requires staff review');}
 }
-const wxServices=require('./wechat-services').createWechatServices({orders:serviceOrders,payment:paymentService,appid:WECHAT_APPID,ownerOf:createUserStorageKey,durable:externalPersistentDataDirConfigured,onPaid:queuePaidDraft});
+const wxServices=require('./wechat-services').createWechatServices({orders:serviceOrders,payment:paymentService,appid:WECHAT_APPID,ownerOf:createUserStorageKey,durable:paymentDiskReady,onPaid:queuePaidDraft});
 function paidRecommendation(session){
   if(session?.mode!=='user'||isStaffMiniSession(session))return null;
   return serviceOrders.list(getSessionStorageKey(session)).find(o=>!o.testMode&&o.status==='PAID'&&o.productId==='recommendation_10'&&o.paymentId?.startsWith('wx:'));
@@ -367,6 +379,7 @@ function readBuffer(req, maxBytes) {
 }
 
 function paymentDiskReady(){
+  if(journal)return journal.ready();
   if(!externalPersistentDataDirConfigured())return false;
   if(process.env.RENDER!=='true')return true;
   try{
@@ -395,7 +408,7 @@ function metadataFilePaths() {
       MP_UPLOADS_FILE,
       MP_PROFILES_FILE,
       MP_REGISTERED_USERS_FILE,
-      serviceOrders.file,
+      journal?null:serviceOrders.file,
       MP_USAGE_FILE,
       MP_MESSAGES_FILE,
       MP_POSTS_FILE,
@@ -3763,10 +3776,10 @@ async function handleRecommend(req, res) {
 
     const payload = await localEngine.createRecommendation(body);
     if(wxServices.ready()&&Array.isArray(payload.recommendations))payload.recommendations=payload.recommendations.slice(0,Number(body.recommendationCount||2));
-    if(testOrder?.testMode)serviceOrders.useTestRecommendation(getSessionStorageKey(session),testOrder.id);
+    if(testOrder?.testMode)await serviceOrders.useTestRecommendation(getSessionStorageKey(session),testOrder.id);
     else if(testOrder){
       if(!(payload.recommendations?.length>2&&payload.recommendations.length<=10)){sendJson(res,200,{...payload,notice:'未获得更多匹配项，本次权益已保留。'});return;}
-      serviceOrders.change(testOrder.id,o=>{
+      await serviceOrders.change(testOrder.id,o=>{
         if(o.status!=='PAID'||o.owner!==getSessionStorageKey(session))throw new Error('Order changed');
         o.status='DELIVERED';o.recommendationResult=payload.recommendations;
       });
@@ -5866,8 +5879,8 @@ function handlePaymentOrder(req, res, url) {
 async function handlePaymentNotification(req, res) {
   try {
     const rawBody = await readBody(req);
-    const result = await paymentService.handleNotification(req.headers, rawBody, ({ openid, feature, order }) => {
-      if(feature==='serviceOrder')serviceOrders.paid({id:order.clientRequestId,productId:order.productId,amountFen:order.amountFen,paymentId:order.outTradeNo});
+    const result = await paymentService.handleNotification(req.headers, rawBody, async ({ openid, feature, order }) => {
+      if(feature==='serviceOrder')await serviceOrders.paid({id:order.clientRequestId,productId:order.productId,amountFen:order.amountFen,paymentId:order.outTradeNo});
       else grantUserEntitlement(openid, feature);
     },wxServices.settle);
     sendJson(res, 200, { code: "SUCCESS", message: "成功", processed: result.processed });
@@ -5947,7 +5960,10 @@ const releaseRoutes = createReleaseRoutes({ sendJson, readBody, requireSession, 
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
-  if(await alipayWeb.route(req,res,url))return;
+  if(journal&&!journal.ready()&&/service-orders|student-dossier|payment|recommend|services\/catalog/.test(url.pathname)){
+    sendJson(res,503,{error:'订单存储未就绪，请稍后刷新，勿重复支付。'});return;
+  }
+  if(!journal&&await alipayWeb.route(req,res,url))return;
   if(url.pathname==='/api/mp/services/catalog'&&req.method==='GET'){
     const config=alipayWeb.configuration(),catalog=serviceOrders.catalog();
     const internalTestCheckout=canTestServiceCheckout(getSession(req));
@@ -5967,7 +5983,7 @@ const server = http.createServer(async (req, res) => {
       const body=JSON.parse(await readBody(req)||'{}');
       if(!body||typeof body.id!=='string'){sendJson(res,400,{error:'订单号无效。'},headers);return;}
       if(testRecommendationInFlight.has(body.id)){sendJson(res,409,{error:'本次模拟推荐正在生成，请稍后再撤销。'},headers);return;}
-      const order=serviceOrders.cancelTestOrder(getSessionStorageKey(session),body.id,{revision:body.revision,confirmed:body.confirmed,allTestOrders});
+      const order=await serviceOrders.cancelTestOrder(getSessionStorageKey(session),body.id,{revision:body.revision,confirmed:body.confirmed,allTestOrders});
       sendJson(res,200,{ok:true,order:serviceOrders.publicOrder(order) },headers);
     }catch(error){sendJson(res,error.statusCode||400,{error:error.statusCode?error.message:'撤销失败，请检查订单或稍后重试。'},headers);}
     return;
@@ -6034,8 +6050,8 @@ const server = http.createServer(async (req, res) => {
         let result;
         try{
           const filename=order.productId==='cv_review'?'留德简历-人工核对版.pdf':'动机信-人工核对版.pdf';
-          result=serviceOrders.deliver(id,rev,owner,{...file,filename},note,true);
-        }catch(error){await reviewedFiles.discard(file).catch(()=>{});throw error;}
+          result=await serviceOrders.deliver(id,rev,owner,{...file,filename},note,true);
+        }catch(error){if(!journal||journal.ready())await reviewedFiles.discard(file).catch(()=>{});throw error;}
         if(order.delivery)void reviewedFiles.discard(order.delivery).catch(()=>{});
         const noticeSent=appendJsonlRecord(MP_MESSAGES_FILE,{id:createRecordId('msg'),direction:'staff',content:(order.testMode?'【内部测试】':'')+'【文书已交付】人工核对版已上传。点击下方订单即可下载文件和查看核对说明。正式递交前请确认事实和学校当期要求。',reviewOrderId:order.id,senderLabel:getMessageSenderLabel(session),user:{storageKey:order.owner},createdAt:new Date().toISOString()});
         sendJson(res,200,{ok:true,noticeSent,order:serviceOrders.publicOrder(result)},{'Cache-Control':'no-store'});
@@ -6054,37 +6070,37 @@ const server = http.createServer(async (req, res) => {
       if(url.pathname.endsWith('/reminder/retry')){
         const worker=serviceOrders.find(body.id)?.testMode?testReviewReminders:reviewReminders;
         if(!worker.configured()){sendJson(res,503,{error:'对应文书群机器人尚未配置。'});return;}
-        serviceOrders.retryReminder(body.id);
+        await serviceOrders.retryReminder(body.id);
         sendJson(res,200,{ok:true});return;
       }
       if(url.pathname.endsWith('/draft')){
         if(!OFFLINE_DOCUMENT_TRANSLATION){sendJson(res,503,{error:'后台未启用本地翻译。请先请学生补充已生成的初稿，或联系管理员。'});return;}
-        const {source,jobId,owner:student}=serviceOrders.startReviewDraft(body.id);
+        const {source,jobId,owner:student}=await serviceOrders.startReviewDraft(body.id);
         offlineDraftQueue=offlineDraftQueue.then(async()=>{
           try{
             const draft=await offlineDocumentTranslator.generate({toolKey:source.tool,language:source.language,form:source.form,translationProvider:'offline',documentTranslationConsent:true},student);
             if(!draft.translationComplete||!draft.foreignLanguageReady||typeof draft.draft!=='string'||!draft.draft.trim())throw new Error('Incomplete draft');
-            serviceOrders.finishReviewDraft(body.id,jobId,draft.draft);
+            await serviceOrders.finishReviewDraft(body.id,jobId,draft.draft);
           }catch{
-            try{serviceOrders.finishReviewDraft(body.id,jobId,null);}catch{}
+            try{await serviceOrders.finishReviewDraft(body.id,jobId,null);}catch{}
           }
         });
         sendJson(res,202,{ok:true,message:'已排队生成，请稍后刷新订单。'});return;
       }
       if(url.pathname.endsWith('/contact')){
-        result=serviceOrders.contact(body.id,body.revision,owner,body.message,(order,message)=>{
+        result=await serviceOrders.contact(body.id,body.revision,owner,body.message,(order,message)=>{
           const id='review-contact-'+order.id;
           if(readJsonlFile(MP_MESSAGES_FILE).some(item=>item.id===id))return true;
           return appendJsonlRecord(MP_MESSAGES_FILE,{id,direction:'staff',content:(order.testMode?'【内部测试】':'')+'【文书老师主动联系】'+message,senderLabel:getMessageSenderLabel(session),user:{storageKey:order.owner},createdAt:new Date().toISOString()});
         });
       }
-      else if(admin)result=serviceOrders.update(owner,body.id,body,true);
+      else if(admin)result=await serviceOrders.update(owner,body.id,body,true);
       else if(url.pathname==='/api/mp/service-orders'){
         if((body.testMode===true||isStaffMiniSession(session))&&!canTestServiceCheckout(session)){sendJson(res,403,{error:'当前账号没有模拟付款权限。'});return;}
-        result=serviceOrders.create(owner,body,{testMode:canTestServiceCheckout(session)});
+        result=await serviceOrders.create(owner,body,{testMode:canTestServiceCheckout(session)});
       }
-      else if(url.pathname.endsWith('/update'))result=serviceOrders.update(owner,body.id,body);
-      else if(url.pathname.endsWith('/recommendation'))result=serviceOrders.shareRecommendation(owner,body.id,body);
+      else if(url.pathname.endsWith('/update'))result=await serviceOrders.update(owner,body.id,body);
+      else if(url.pathname.endsWith('/recommendation'))result=await serviceOrders.shareRecommendation(owner,body.id,body);
       else {
         const order=serviceOrders.owned(owner,body.id);
         if(session.mode!=='user'){sendJson(res,403,{error:'演示账号不能发起真实支付。'});return;}
@@ -6103,7 +6119,7 @@ const server = http.createServer(async (req, res) => {
         if(order.testMode){
           if(simulate){
             if(body.confirmed!==true){sendJson(res,400,{error:'请先确认模拟付款。'});return;}
-            const updated=serviceOrders.simulatePaid(owner,order.id);
+            const updated=await serviceOrders.simulatePaid(owner,order.id);
             sendJson(res,200,{ok:true,order:serviceOrders.publicOrder(updated)},{'Cache-Control':'no-store'});return;
           }
           if(order.status!=='AWAITING_PAYMENT'){sendJson(res,409,{error:'当前测试订单无需重复付款。'});return;}
@@ -6152,6 +6168,7 @@ const server = http.createServer(async (req, res) => {
       service: "liude-xiaozhan-miniprogram-backend",
       releaseVersion: "20260906-review-qa-final",
       wechatServiceOrdersV1:true,
+      cosOrderJournal:journal?(journal.ready()?'ready':'unavailable'):'disabled',
       wechatServiceCheckoutReady:wxServices.ready(),
       deployCommit: String(process.env.RENDER_GIT_COMMIT || "").slice(0, 40),
       aboutPosterAvailable: fs.existsSync(path.join(__dirname, "assets", "about-us-20260830.jpg")),
@@ -6550,6 +6567,10 @@ const server = http.createServer(async (req, res) => {
 });
 
 initializeCosPersistence()
+  .then(async()=>{if(journal){
+    if(!wxServices.selected())throw Error('WeChat provider required');
+    try{await journal.init();}catch{console.error('Order journal unavailable; checkout blocked');}
+  }})
   .catch((error) => {
     console.error("COS persistence initialization failed; local fallback remains available:", error.message);
   })

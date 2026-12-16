@@ -53,7 +53,7 @@ function createReviewReminders({orders,env=process.env,send=wecom.deliver,now=Da
     if(!config||running)return false;
     running=true;
     try {
-      const order=orders.claimReminder(now(),{testMode});
+      const order=await orders.claimReminder(now(),{testMode});
       if(!order)return false;
       const label=order.productId==="cv_review"?"留德简历":"动机信";
       const link=config.origin+"/admin#payments/"+encodeURIComponent(order.id);
@@ -70,7 +70,7 @@ function createReviewReminders({orders,env=process.env,send=wecom.deliver,now=Da
         await send(config.url,{msgtype:"markdown",markdown:{content}});
         sent=true;
       }catch{}
-      orders.settleReminder(order.id,order.reviewReminder.attempts,sent,now());
+      await orders.settleReminder(order.id,order.reviewReminder.attempts,sent,now());
       return sent;
     }finally{running=false;}
   }

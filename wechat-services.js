@@ -15,7 +15,7 @@ function createWechatServices({orders,payment,appid,ownerOf,onPaid,durable,env=p
       o.checkoutSellerId!==c.secrets.mchid||o.wxTradeNo!==number(o.id))fail('微信支付订单不匹配。');
     return o;
   }
-  function settle(tx){
+  async function settle(tx){
     const o=validate(orders.list().find(x=>x.wxTradeNo===tx.out_trade_no));
     if(tx.appid!==appid||tx.mchid!==o.checkoutSellerId||!tx.payer?.openid||ownerOf(tx.payer.openid)!==o.owner||
       tx.amount?.total!==o.amountFen||tx.amount.currency!=='CNY'||tx.trade_state!=='SUCCESS'||
@@ -23,8 +23,8 @@ function createWechatServices({orders,payment,appid,ownerOf,onPaid,durable,env=p
     const paymentId='wx:'+tx.transaction_id;
     if(o.paymentId){if(o.paymentId!==paymentId)fail('交易号冲突。');return o;}
     if(o.status!=='AWAITING_PAYMENT')fail('订单状态异常。');
-    const paid=orders.paid({id:o.id,amountFen:o.amountFen,productId:o.productId,paymentId});
-    onPaid(paid);
+    const paid=await orders.paid({id:o.id,amountFen:o.amountFen,productId:o.productId,paymentId});
+    await onPaid(paid);
     return paid;
   }
   async function sync(o){
@@ -45,9 +45,9 @@ function createWechatServices({orders,payment,appid,ownerOf,onPaid,durable,env=p
     try{
       const {secrets:s}=config();
       if(o.productId==='recommendation_10'&&orders.list(o.owner).some(x=>x.id!==o.id&&x.productId===o.productId&&x.checkoutProvider==='wechat'&&x.status==='PAID'))fail('请先使用已付款的推荐订单。');
-      o=orders.bindCheckout(o.id,'wechat',appid,s.mchid);
-      if(!o.wxTradeNo&&o.snapshot?.document?.unreviewedDraft)o=orders.change(o.id,row=>{delete row.snapshot.document.unreviewedDraft;});
-      if(!o.wxTradeNo)o=orders.change(o.id,row=>{row.wxTradeNo=number(row.id);});
+      o=await orders.bindCheckout(o.id,'wechat',appid,s.mchid);
+      if(!o.wxTradeNo&&o.snapshot?.document?.unreviewedDraft)o=await orders.change(o.id,row=>{delete row.snapshot.document.unreviewedDraft;});
+      if(!o.wxTradeNo)o=await orders.change(o.id,row=>{row.wxTradeNo=number(row.id);});
       validate(o);
       if(o.wxPrepay){
         o=await sync(o);
@@ -59,7 +59,7 @@ function createWechatServices({orders,payment,appid,ownerOf,onPaid,durable,env=p
           amount:{total:o.amountFen,currency:'CNY'},payer:{openid},attach:o.productId
         });
         if(!result.prepay_id)fail('微信预下单失败。',502);
-        o=orders.change(o.id,row=>{
+        o=await orders.change(o.id,row=>{
           if(row.status!=='AWAITING_PAYMENT')fail('订单已更新，请刷新。');
           row.wxPrepay={id:result.prepay_id,time:Date.now()};
         });

@@ -134,6 +134,25 @@ function createCosStorage(env = process.env) {
     region,
     rootPrefix,
     objectKey,
+    async assertUnversioned(){
+      const state=await call('getBucketVersioning',{});
+      if(!state.VersioningConfiguration||state.VersioningConfiguration.Status)throw Error('Unversioned bucket required');
+    },
+    async putOnce(key,Body){
+      await call('putObject',{Key:objectKey(key),Body,ContentType:'application/octet-stream',
+        Headers:{'x-cos-forbid-overwrite':'true','x-cos-acl':'private'}});
+    },
+    async journalKeys(prefix){
+      const Prefix=objectKey(prefix)+'/',keys=[];
+      let Marker='';
+      for(;;){
+        const page=await call('getBucket',{Prefix,Marker,MaxKeys:1000});
+        for(const row of page.Contents||[])keys.push(row.Key.slice(Prefix.length));
+        if(String(page.IsTruncated)==='false')return keys;
+        if(!page.NextMarker||page.NextMarker===Marker)throw Error('Incomplete journal list');
+        Marker=page.NextMarker;
+      }
+    },
     putBuffer,
     putFile,
     getBuffer,

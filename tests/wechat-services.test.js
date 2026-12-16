@@ -23,19 +23,19 @@ test('rejects ephemeral ledger, wrong owner, duplicate clicks and tampering',asy
   const pending=wx.checkout(o,'u');
   await assert.rejects(wx.checkout(o,'u'));
   assert.equal((await pending).payment.package,'prepay_id=a');
-  for(const field of [{payer:{openid:'other'}},{amount:{total:1,currency:'CNY'}},{amount:{total:19900,currency:'USD'}},{attach:'cv_review'},{mchid:'x'}])assert.throws(()=>wx.settle({...tx,...field}));
+  for(const field of [{payer:{openid:'other'}},{amount:{total:1,currency:'CNY'}},{amount:{total:19900,currency:'USD'}},{attach:'cv_review'},{mchid:'x'}])await assert.rejects(()=>wx.settle({...tx,...field}));
   assert.equal(orders.find(o.id).status,'AWAITING_PAYMENT');
   assert.equal((await wx.sync(orders.find(o.id))).status,'PAID');
-  wx.settle(tx);assert.equal(state.count,1);
-  assert.throws(()=>wx.settle({...tx,transaction_id:'x'}));
+  await wx.settle(tx);assert.equal(state.count,1);
+  await assert.rejects(()=>wx.settle({...tx,transaction_id:'x'}));
 });
 test('refunded order cannot be reopened by a delayed payment',async()=>{
   const {wx,o,orders,tx}=setup();
   await wx.checkout(o,'u');
-  const paid=wx.settle(tx);
+  const paid=await wx.settle(tx);
   const r=orders.update('u',o.id,{revision:paid.revision,status:'REFUND_REQUESTED',note:'requested'},true);
   await assert.rejects(wx.refund(o.id,r.revision,false));
   assert.equal((await wx.refund(o.id,r.revision,true)).status,'REFUNDED');
-  assert.equal(wx.settle(tx).status,'REFUNDED');
+  assert.equal((await wx.settle(tx)).status,'REFUNDED');
   await assert.rejects(wx.refund(o.id,r.revision,true));
 });
