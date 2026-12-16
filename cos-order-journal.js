@@ -60,8 +60,12 @@ function createJournal({cos,secret,options}){
     }
     if(!seq){
       const old=await options.seed();
+      if(!Array.isArray(old)||old.some(r=>!r?.id||!r.owner)||new Set(old.map(r=>r.id)).size!==old.length)throw unavailable();
       await commit(old);
-      rows=old;
+      const restored=open(await cos.getBuffer(path(1)),1);
+      if(restored.previous!==''||JSON.stringify(restored.changes)!==JSON.stringify(old))throw unavailable();
+      if(options.verifySeed)await options.verifySeed(restored.changes);
+      rows=restored.changes;
     }else rows=[...map.values()];
     ready=true;
   }

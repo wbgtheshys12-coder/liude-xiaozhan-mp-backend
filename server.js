@@ -152,19 +152,27 @@ const paymentService = createPaymentService({
   env: process.env,
   persistentStorageConfigured:process.env.MP_SERVICE_PAYMENT_PROVIDER==='wechat'?paymentDiskReady:persistentStorageConfigured,
 });
+let orderMigration='inactive';
+const freezeOrders=process.env.RENDER==='true'&&process.env.MP_SERVICE_PAYMENT_PROVIDER==='wechat'&&process.env.MP_ORDER_STORAGE!=='cos-v1';
 const orderOptions = {
   file:path.join(MP_DATA_DIR,'service-orders.jsonl'),
   read:readServiceOrderRecords,
   write:writeServiceOrderRecords,
   enabled:()=>wxServices.selected()?wxServices.ready():alipayWeb.configuration().miniReady,
   async seed(){
+    if(process.env.RENDER==='true'&&process.env.MP_PAYMENT_ENABLED!=='false')throw Error('Migration requires payments off');
     const key=cosMetadataKey(orderOptions.file);
     if(!(await cosStorage.head(key)).exists){
       if(process.env.MP_ORDER_ALLOW_EMPTY_SEED!=='true')throw Error('Missing order backup');
       return [];
     }
     return (await cosStorage.getBuffer(key)).toString('utf8').split(/\r?\n/).filter(Boolean).map(s=>JSON.parse(s));
-  }
+  },
+  async verifySeed(rows){
+    if(JSON.stringify(rows)!==JSON.stringify(await orderOptions.seed()))throw Error('Source changed');
+    orderMigration='verified';
+    console.log('COS order migration verified: '+rows.length+' records');
+  },
 };
 const journal=process.env.MP_ORDER_STORAGE==='cos-v1'?require('./cos-order-journal').createJournal({
   cos:cosStorage,secret:process.env.MP_ORDER_ENCRYPTION_KEY,options:orderOptions
@@ -408,7 +416,7 @@ function metadataFilePaths() {
       MP_UPLOADS_FILE,
       MP_PROFILES_FILE,
       MP_REGISTERED_USERS_FILE,
-      journal?null:serviceOrders.file,
+      journal||freezeOrders?null:serviceOrders.file,
       MP_USAGE_FILE,
       MP_MESSAGES_FILE,
       MP_POSTS_FILE,
@@ -1260,6 +1268,7 @@ function readServiceOrderRecords(filePath) {
 }
 
 function writeServiceOrderRecords(filePath, records) {
+  if(freezeOrders||journal)return false;
   const temp=filePath+'.'+crypto.randomUUID()+'.tmp';
   try{
     fs.mkdirSync(path.dirname(filePath),{recursive:true});
@@ -5963,7 +5972,10 @@ const server = http.createServer(async (req, res) => {
   if(journal&&!journal.ready()&&/service-orders|student-dossier|payment|recommend|services\/catalog/.test(url.pathname)){
     sendJson(res,503,{error:'订单存储未就绪，请稍后刷新，勿重复支付。'});return;
   }
-  if(!journal&&await alipayWeb.route(req,res,url))return;
+  if(freezeOrders&&/service-orders|student-dossier|payment\/notify|checkout\/alipay/.test(url.pathname)){
+    sendJson(res,503,{error:'订单数据迁移中，请稍后刷新。'});return;
+  }
+  if(!journal&&!freezeOrders&&await alipayWeb.route(req,res,url))return;
   if(url.pathname==='/api/mp/services/catalog'&&req.method==='GET'){
     const config=alipayWeb.configuration(),catalog=serviceOrders.catalog();
     const internalTestCheckout=canTestServiceCheckout(getSession(req));
@@ -6169,6 +6181,7 @@ const server = http.createServer(async (req, res) => {
       releaseVersion: "20260906-review-qa-final",
       wechatServiceOrdersV1:true,
       cosOrderJournal:journal?(journal.ready()?'ready':'unavailable'):'disabled',
+      orderMigration,
       wechatServiceCheckoutReady:wxServices.ready(),
       deployCommit: String(process.env.RENDER_GIT_COMMIT || "").slice(0, 40),
       aboutPosterAvailable: fs.existsSync(path.join(__dirname, "assets", "about-us-20260830.jpg")),
@@ -6567,9 +6580,19 @@ const server = http.createServer(async (req, res) => {
 });
 
 initializeCosPersistence()
-  .then(async()=>{if(journal){
+  .then(async()=>{
+    if(freezeOrders){
+      orderMigration='checking';
+      const source=await cosStorage.head(cosMetadataKey(orderOptions.file));
+      orderMigration=!process.env.MP_ORDER_ENCRYPTION_KEY||process.env.MP_ORDER_ENCRYPTION_KEY.length<32?'key-missing':
+        !source.exists?'no-source':(await orderOptions.seed()).length?'frozen':'empty-source';
+    }
+    if(journal){
     if(!wxServices.selected())throw Error('WeChat provider required');
-    try{await journal.init();}catch{console.error('Order journal unavailable; checkout blocked');}
+    try{
+      await journal.init();
+      if(orderMigration==='inactive')orderMigration='replayed';
+    }catch{console.error('Order journal unavailable; checkout blocked');}
   }})
   .catch((error) => {
     console.error("COS persistence initialization failed; local fallback remains available:", error.message);
@@ -6577,6 +6600,7 @@ initializeCosPersistence()
   .finally(() => {
     server.listen(PORT, () => {
       const reminderTimer=setInterval(()=>{
+        if(freezeOrders||journal&&!journal.ready())return;
         for(const worker of [reviewReminders,testReviewReminders])void worker.tick().catch(()=>console.warn("Review reminder state could not be updated"));
       },5000);
       reminderTimer.unref();

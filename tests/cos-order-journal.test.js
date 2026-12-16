@@ -41,6 +41,18 @@ test('timeout after remote commit requires recovery, retry creates no duplicate'
   const b=make();await b.init();await b.orders.create('u',body(1));
   assert.equal(b.orders.list().length,1);
 });
+test('migration validates original records, rejects duplicates and replays encrypted data',async()=>{
+  const {cos,files,make}=fixture();
+  const row={id:'a',owner:'u',status:'PAID',snapshot:{name:'PRIVATE_STUDENT'}};
+  let seed=[row,row],verified=false;
+  const start=()=>createJournal({cos,secret:'x'.repeat(32),options:{seed:async()=>seed,verifySeed:async rows=>{assert.deepEqual(rows,seed);verified=true;}}});
+  await assert.rejects(start().init());
+  seed=[row];
+  await start().init();
+  assert.ok(verified);
+  assert.ok([...files.values()].every(b=>!b.includes('PRIVATE_STUDENT')));
+  const next=make();await next.init();assert.deepEqual(next.orders.list(),seed);
+});
 test('refuse bucket that ignores no-overwrite',async()=>{
   const {make,files,cos}=fixture();
   cos.putOnce=async(k,b)=>files.set(k,b);
