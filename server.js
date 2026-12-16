@@ -177,15 +177,21 @@ async function checkOrderStorage(){
   const root='payment-verification/'+crypto.randomUUID()+'/';
   const keys=new Set();
   let step='init';
-  const cos={active:true,assertUnversioned:()=>cosStorage.assertUnversioned(),
-    putOnce:(k,b)=>{keys.add(k);return cosStorage.putOnce(root+k,b);},
-    getBuffer:k=>cosStorage.getBuffer(root+k),
-    remove:async k=>{await cosStorage.remove(root+k);keys.delete(k);},
-    journalKeys:k=>cosStorage.journalKeys(root+k)};
+  const cos={active:true,assertUnversioned:()=>{step='version';return cosStorage.assertUnversioned();},
+    putOnce:(k,b)=>{step='put';keys.add(k);return cosStorage.putOnce(root+k,b);},
+    getBuffer:k=>{step='get';return cosStorage.getBuffer(root+k);},
+    remove:async k=>{step='remove';await cosStorage.remove(root+k);keys.delete(k);},
+    journalKeys:k=>{step='list';return cosStorage.journalKeys(root+k);}};
   const secret=crypto.randomBytes(32).toString('hex');
   const make=()=>createJournal({cos,secret,options:{seed:async()=>[]}});
   orderProbe='running';
   try{
+    step='rw';
+    const sample=crypto.randomBytes(32);
+    await cos.putOnce('sample',sample);
+    if(!(await cos.getBuffer('sample')).equals(sample))throw Error();
+    await cos.remove('sample');
+    await cos.journalKeys('private-orders/v1');
     const first=make();
     await first.init();
     step='write';
