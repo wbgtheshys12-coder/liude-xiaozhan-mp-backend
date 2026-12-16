@@ -153,6 +153,7 @@ const paymentService = createPaymentService({
   persistentStorageConfigured:process.env.MP_SERVICE_PAYMENT_PROVIDER==='wechat'?paymentDiskReady:persistentStorageConfigured,
 });
 let orderMigration='inactive';
+let virtualCheck='idle';
 const freezeOrders=process.env.RENDER==='true'&&process.env.MP_ORDER_STORAGE!=='cos-v1';
 const orderOptions = {
   file:path.join(MP_DATA_DIR,'service-orders.jsonl'),
@@ -6182,6 +6183,7 @@ const server = http.createServer(async (req, res) => {
       wechatServiceOrdersV1:true,
       cosOrderJournal:journal?(journal.ready()?'ready':'unavailable'):'disabled',
       orderMigration,
+      virtualCheck,
       wechatServiceCheckoutReady:wxServices.ready(),
       deployCommit: String(process.env.RENDER_GIT_COMMIT || "").slice(0, 40),
       aboutPosterAvailable: fs.existsSync(path.join(__dirname, "assets", "about-us-20260830.jpg")),
@@ -6599,6 +6601,10 @@ initializeCosPersistence()
         for(const worker of [reviewReminders,testReviewReminders])void worker.tick().catch(()=>console.warn("Review reminder state could not be updated"));
       },5000);
       reminderTimer.unref();
+      if(process.env.RENDER_GIT_COMMIT&&journal?.ready()&&process.env.MP_PAYMENT_ENABLED==='false'&&!wxServices.ready()){
+        require('./virtual-check')(cosStorage,process.env,require('./wecom-delivery').deliver,
+          state=>{virtualCheck=state;}).catch(()=>{virtualCheck+='-stopped';});
+      }
       server.once('close',()=>clearInterval(reminderTimer));
       console.log(`Liude Xiaozhan Mini Program adapter running at http://127.0.0.1:${PORT}`);
       console.log("Recommendation engine: mini-program standalone");
