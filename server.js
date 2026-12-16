@@ -170,45 +170,6 @@ const journal=process.env.MP_ORDER_STORAGE==='cos-v1'?require('./cos-order-journ
   cos:cosStorage,secret:process.env.MP_ORDER_ENCRYPTION_KEY,options:orderOptions
 }):null;
 const serviceOrders=journal?journal.orders:createServiceOrders(orderOptions);
-let orderProbe='idle';
-async function checkOrderStorage(){
-  if(journal||!cosStorage.active||process.env.MP_PAYMENT_ENABLED==='true'||process.env.RENDER!=='true')return;
-  const {createJournal}=require('./cos-order-journal');
-  const root='payment-verification/'+crypto.randomUUID()+'/';
-  const keys=new Set();
-  let step='init';
-  const cos={active:true,assertUnversioned:()=>{step='version';return cosStorage.assertUnversioned();},
-    putOnce:(k,b)=>{step='put';keys.add(k);return cosStorage.putOnce(root+k,b);},
-    getBuffer:k=>{step='get';return cosStorage.getBuffer(root+k);},
-    remove:async k=>{step='remove';await cosStorage.remove(root+k);keys.delete(k);},
-    journalKeys:k=>{step='list';return cosStorage.journalKeys(root+k);}};
-  const secret=crypto.randomBytes(32).toString('hex');
-  const make=()=>createJournal({cos,secret,options:{seed:async()=>[]}});
-  orderProbe='running';
-  try{
-    step='rw';
-    const sample=crypto.randomBytes(32);
-    await cos.putOnce('sample',sample);
-    if(!(await cos.getBuffer('sample')).equals(sample))throw Error();
-    await cos.remove('sample');
-    await cos.journalKeys('private-orders/v1');
-    const first=make();
-    await first.init();
-    step='write';
-    const record=await first.orders.create('synthetic',{clientRequestId:'probe-order',termsVersion:require('./service-orders').TERMS_VERSION,acceptedTerms:true,shareWithTeacher:true,productId:'recommendation_10',snapshot:{}},{testMode:true});
-    await first.orders.simulatePaid('synthetic',record.id);
-    step='restore';
-    const second=make();
-    await second.init();
-    const restored=second.orders.find(record.id);
-    if(restored?.status!=='PAID'||!restored.testMode||restored.amountFen!==19900)throw Error();
-    step='verified';
-  }catch(e){orderProbe=step+'-failed-'+Number(e.statusCode||0);}
-  finally{
-    for(const k of keys)try{await cosStorage.remove(root+k);}catch{orderProbe='cleanup-failed';}
-    if(orderProbe==='running'&&step==='verified')orderProbe='verified';
-  }
-}
 const alipayWeb = createAlipayWeb({orders:serviceOrders,readBuffer,durable:externalPersistentDataDirConfigured});
 const reviewReminders=createReviewReminders({orders:serviceOrders});
 async function queuePaidDraft(order){
@@ -6208,7 +6169,6 @@ const server = http.createServer(async (req, res) => {
       releaseVersion: "20260906-review-qa-final",
       wechatServiceOrdersV1:true,
       cosOrderJournal:journal?(journal.ready()?'ready':'unavailable'):'disabled',
-      orderProbe,
       wechatServiceCheckoutReady:wxServices.ready(),
       deployCommit: String(process.env.RENDER_GIT_COMMIT || "").slice(0, 40),
       aboutPosterAvailable: fs.existsSync(path.join(__dirname, "assets", "about-us-20260830.jpg")),
@@ -6616,7 +6576,6 @@ initializeCosPersistence()
   })
   .finally(() => {
     server.listen(PORT, () => {
-      void checkOrderStorage().catch(()=>{orderProbe='failed';});
       const reminderTimer=setInterval(()=>{
         for(const worker of [reviewReminders,testReviewReminders])void worker.tick().catch(()=>console.warn("Review reminder state could not be updated"));
       },5000);
