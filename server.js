@@ -153,14 +153,14 @@ const paymentService = createPaymentService({
   persistentStorageConfigured:process.env.MP_SERVICE_PAYMENT_PROVIDER==='wechat'?paymentDiskReady:persistentStorageConfigured,
 });
 let orderMigration='inactive';
-const freezeOrders=process.env.RENDER==='true'&&process.env.MP_SERVICE_PAYMENT_PROVIDER==='wechat'&&process.env.MP_ORDER_STORAGE!=='cos-v1';
+const freezeOrders=process.env.RENDER==='true'&&process.env.MP_ORDER_STORAGE!=='cos-v1';
 const orderOptions = {
   file:path.join(MP_DATA_DIR,'service-orders.jsonl'),
   read:readServiceOrderRecords,
   write:writeServiceOrderRecords,
   enabled:()=>wxServices.selected()?wxServices.ready():alipayWeb.configuration().miniReady,
   async seed(){
-    if(process.env.RENDER==='true'&&process.env.MP_PAYMENT_ENABLED!=='false')throw Error('Migration requires payments off');
+    if(process.env.RENDER==='true')throw Error('Missing encrypted journal; restore required');
     const key=cosMetadataKey(orderOptions.file);
     if(!(await cosStorage.head(key)).exists){
       if(process.env.MP_ORDER_ALLOW_EMPTY_SEED!=='true')throw Error('Missing order backup');
@@ -6581,12 +6581,7 @@ const server = http.createServer(async (req, res) => {
 
 initializeCosPersistence()
   .then(async()=>{
-    if(freezeOrders){
-      orderMigration='checking';
-      const source=await cosStorage.head(cosMetadataKey(orderOptions.file));
-      orderMigration=!process.env.MP_ORDER_ENCRYPTION_KEY||process.env.MP_ORDER_ENCRYPTION_KEY.length<32?'key-missing':
-        !source.exists?'no-source':(await orderOptions.seed()).length?'frozen':'empty-source';
-    }
+    if(freezeOrders)orderMigration='blocked';
     if(journal){
     if(!wxServices.selected())throw Error('WeChat provider required');
     try{
