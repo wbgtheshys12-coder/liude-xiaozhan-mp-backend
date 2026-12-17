@@ -6152,7 +6152,13 @@ const server = http.createServer(async (req, res) => {
         if((body.testMode===true||isStaffMiniSession(session))&&!canTestServiceCheckout(session)){sendJson(res,403,{error:'当前账号没有模拟付款权限。'});return;}
         result=await serviceOrders.create(owner,body,{testMode:canTestServiceCheckout(session)});
       }
-      else if(url.pathname.endsWith('/update'))result=await serviceOrders.update(owner,body.id,body);
+      else if(url.pathname.endsWith('/update')){
+        result=await serviceOrders.update(owner,body.id,body);
+        if(result.status==='REVIEWING'&&!result.reviewDraft){
+          await queuePaidDraft(result);
+          result=serviceOrders.owned(owner,body.id);
+        }
+      }
       else if(url.pathname.endsWith('/recommendation'))result=await serviceOrders.shareRecommendation(owner,body.id,body);
       else {
         const order=serviceOrders.owned(owner,body.id);

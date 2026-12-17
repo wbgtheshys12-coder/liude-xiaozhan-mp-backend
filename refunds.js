@@ -61,9 +61,10 @@ function createRefunds({orders,wx,cos,env=process.env,send=wecom.deliver,now=Dat
     });
   }
   async function notify(o){
+    if(o.status!=='REFUND_REQUESTED'||o.refundCase?.state!=='PENDING')fail('该申请已处理，无需重发提醒。',409);
     const r=o.refundCase,url=targets(o.testMode);
     const origin=env.MP_DOCUMENT_ADMIN_ORIGIN||'https://liude-xiaozhan-mp-backend.onrender.com';
-    const reason=r.reason.replace(/[\x00-\x1f<>]/g,' ').replace(/https?:\S+|\S+@\S+|\d{7,}/gi,'[已隐藏]').replace(/@/g,'＠').slice(0,120);
+    const reason=r.reason.normalize('NFKC').replace(/[\x00-\x1f<>]/g,' ').replace(/https?:\S+|\S+@\S+|\+?\d(?:[\s().-]*\d){6,}x?/gi,'[已隐藏]').replace(/@/g,'＠').slice(0,120);
     const content=[o.testMode?'【模拟退款 · 未扣款】':'【退款申请 · 待人工审核】',o.title+' · 订单金额 ¥'+(o.amountFen/100).toFixed(2),
       '订单：'+o.id,'理由摘要：'+reason,'请登录后台核对，勿在群内发送学生资料。',origin.replace(/\/$/,'')+'/admin#payments/'+encodeURIComponent(o.id)].join('\n');
     let ok=false;
@@ -125,7 +126,7 @@ function createRefunds({orders,wx,cos,env=process.env,send=wecom.deliver,now=Dat
   }
   async function tick(){
     const items=orders.list().filter(o=>o.refundCase&&!busy.has(o.id));
-    const message=items.find(o=>['PENDING','RETRYING'].includes(o.refundCase.notice)&&!(o.refundCase.nextNotice>now()));
+    const message=items.find(o=>o.status==='REFUND_REQUESTED'&&o.refundCase.state==='PENDING'&&['PENDING','RETRYING'].includes(o.refundCase.notice)&&!(o.refundCase.nextNotice>now()));
     if(message)await locked(message.id,()=>notify(message));
     const due=items.find(o=>!o.testMode&&o.status==='REFUNDING'&&['SUBMITTING','PROCESSING'].includes(o.refundCase.state)&&
       !(o.refundCase.nextQuery>now())&&!(o.refundCase.failures>=5));

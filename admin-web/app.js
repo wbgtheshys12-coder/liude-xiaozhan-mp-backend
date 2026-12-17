@@ -545,7 +545,7 @@
     const notice={SENT:'已发送',PENDING:'待发送',RETRYING:'自动重试中',FAILED:'发送失败'}[r.notice];
     return `<fieldset><legend>退款 · ${title}</legend>
       <p>${escapeHtml(displayDate(r.requestedAt))} · ${escapeHtml(r.reason)}</p>
-      <p class="fine-print">企业微信群：${notice} ${r.notice==='FAILED'?'<button data-refund="retryNotice">重发提醒</button>':''}</p>
+      <p class="fine-print">企业微信群：${r.state==='PENDING'?notice:'申请已处理'} ${r.state==='PENDING'&&r.notice==='FAILED'?'<button data-refund="retryNotice">重发提醒</button>':''}</p>
       ${r.hasProof?'<button data-refund="proof">查看凭证</button>':''}
       ${r.approvedFen?'<strong>批准 ¥'+(r.approvedFen/100).toFixed(2)+'</strong>':''}
       <p>${escapeHtml(r.reply||'')}</p>

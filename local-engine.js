@@ -2364,7 +2364,7 @@ function scoreProgram(program, context) {
     programLanguages.includes("german") ||
     /german|deutsch|德语/.test(normalizeText(program.languageRequirements));
   const hasGermanEvidence =
-    /德语|german|testdaf|dsh|goethe|telc|onset|ösd|b1|b2|c1|c2/.test(context.languageEvidence || "");
+    /testdaf|dsh|goethe|歌德|德福|telc deutsch|ösd|(?:德语|german|deutsch)\s*(?:水平|等级|level)?\s*[abc][12]/i.test(context.languageEvidence || "");
   if (requiresGerman && !hasGermanEvidence) {
     score -= 7;
     addScoreBreakdown(breakdown, "缺少德语证明", -7);
@@ -2376,9 +2376,10 @@ function scoreProgram(program, context) {
   score += evidencePoints;
   addScoreBreakdown(breakdown, "专业库证据覆盖", evidencePoints);
 
-  if ((program.sourceTier === "curated-fallback" || program.curatedFallback) && strongestFit.points >= 18) {
-    score += 5;
-    addScoreBreakdown(breakdown, "精选候选校准", 5);
+  if (strongestFit.points >= 18 && curatedFallbackMatches(program, context)) {
+    const bonus = 2 + Math.round(courseFit.score * 0.04);
+    score += bonus;
+    addScoreBreakdown(breakdown, "精选候选校准", bonus);
   }
 
   if (specificTargets.length && strongestFit.points === 0) {
@@ -2590,8 +2591,8 @@ function buildStandaloneRecommendation(profile, transcriptSummary) {
     targetText: normalizeText([effectiveTargetText, profile.targetField, profile.major, transcriptSummary.extractedMajor].join(" ")),
     cityPrefs: splitPreference(profile.cityPreference),
     languagePref: normalizeText(profile.instructionLanguage),
-    languageEvidence: normalizeText([profile.language, profile.instructionLanguage].join(" ")),
-    transcriptConfidence: transcriptSummary.confidence,
+    languageEvidence: normalizeText(profile.language || ""),
+    transcriptConfidence: transcriptRows.length ? transcriptSummary.confidence : "低",
   };
   context.transcriptAreaProfile = buildTranscriptAreaProfile(context);
   const seenPrograms = new Set();
@@ -2625,14 +2626,6 @@ function buildStandaloneRecommendation(profile, transcriptSummary) {
   const rankedPrograms = programs
     .map((program) => {
       const scored = scoreProgram(program, context);
-      if (curatedFallbackMatches(program, context)) {
-        const courseScore = Number(scored.audit?.courseFit?.score || 0);
-        const evidenceFloor = scored.audit?.strongTargetHit
-          ? Math.min(88, (context.transcriptConfidence === "低" ? 76 : 79) + Math.round(courseScore * 0.09))
-          : 70;
-        const cappedEvidenceFloor = Math.min(evidenceFloor, Number(scored.audit?.cap || 96));
-        scored.score = Math.max(scored.score, cappedEvidenceFloor);
-      }
       return { program, ...scored };
     })
     .sort((a, b) => b.score - a.score || rankingPriority(b) - rankingPriority(a) || b.evidenceScore - a.evidenceScore);
@@ -2646,7 +2639,7 @@ function buildStandaloneRecommendation(profile, transcriptSummary) {
 
   const target = cleanText(profile.targetField || profile.major || "当前申请方向");
   const warnings = [];
-  if (transcriptSummary.confidence === "低") warnings.push("当前课程依据较少，推荐结果已保守处理。");
+  if (context.transcriptConfidence === "低") warnings.push("当前课程依据较少，推荐结果已保守处理。");
   if (!cleanText(profile.targetField)) warnings.push("缺少明确目标方向，系统更多依赖当前专业和课程关键词。");
   const strengths = [];
   if (context.domains.length && !context.domains.includes("general")) strengths.push(`识别到方向信号：${context.domains.slice(0, 4).join("、")}`);

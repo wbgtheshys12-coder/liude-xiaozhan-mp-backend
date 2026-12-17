@@ -29,10 +29,10 @@ const LABELS = {
 // Organise, don't invent: each paragraph groups related facts and introduces only its topic.
 const LETTER_GROUPS = [
   { keys: ["schoolMajor","relevantCourses","projectsInternships"], anchor: [
-    (course,practice)=>course&&practice?"Zu meiner fachlichen Vorbereitung gehören Lehrveranstaltungen sowie Projekte oder praktische Erfahrungen.":course?"Für meine Bewerbung ist mein bisheriger fachlicher Werdegang relevant.":practice?"Zu meinem bisherigen Werdegang gehören auch fachbezogene Erfahrungen.":"",
-    (course,practice)=>course&&practice?"My academic preparation includes both coursework and experience beyond individual classes.":course?"My previous studies provide the academic context for this application.":practice?"My preparation also includes experience beyond my classes.":""
+    (course,practice)=>course&&practice?"Meine fachliche Vorbereitung umfasst sowohl Lehrveranstaltungen als auch praktische Erfahrungen.":course?"Die Grundlage für mein weiteres Studium bildet meine bisherige Ausbildung.":practice?"Auch praktische Erfahrungen gehören zu meiner Vorbereitung.":"" ,
+    (course,practice)=>course&&practice?"My academic interests have developed both in and outside the classroom.":course?"My academic background is central to this application.":practice?"Practical experience is also part of my preparation.":""
   ]},
-  { keys: ["germanyOrigin","germanEducationUnderstanding"], anchor: ["Bei der Wahl des Studienorts habe ich mich auch mit dem Studium in Deutschland beschäftigt.","In considering where to pursue my next degree, I looked at what studying in Germany would offer."] },
+  { keys: ["germanyOrigin","germanEducationUnderstanding"], anchor: ["",""] },
   { keys: ["germanyMajorUnderstanding","interestedDirections","furtherStudyPlan"], anchor: ["Für das angestrebte Studium habe ich konkrete fachliche Schwerpunkte im Blick.","I have specific academic priorities for the next stage of my studies."] },
   { keys: ["careerPlan"], anchor: ["", ""] }
 ];
@@ -47,15 +47,37 @@ function formatLetterParagraphs(value, de) {
       .map(sentence=>/[.!?…\]]$/.test(sentence)?sentence:sentence.replace(/[,:;]+$/,"")+".");
   }
   return LETTER_GROUPS.flatMap(group=>{
-    const parts=group.keys.map(key=>sentences(value(key)));
+    const parts=group.keys.map(key=>{
+      const raw=value(key);
+      // Only turn short, list-shaped answers into prose. Leave full statements untouched.
+      if(["relevantCourses","interestedDirections"].includes(key)&&!/[.!?[\]:]/.test(raw)){
+        const items=raw.split(/[;,\n]+/).map(x=>x.replace(/^\s*[-•]\s+/,"").trim()).filter(Boolean);
+        if(items.length>=2&&items.every(x=>x.length<=55&&!/\b(i|my|we|ich|wir|mein|meine|have|was|were|is|sind|war|habe)\b/i.test(x))){
+          const list=new Intl.ListFormat(de?"de":"en").format([...new Set(items)]);
+          const prefix=key==="relevantCourses"?(de?"In meinem Studium beschäftigte ich mich mit ":"My coursework covered "):(de?"Besonders interessieren mich ":"I am particularly interested in ");
+          return sentences(prefix+list);
+        }
+      }
+      return sentences(raw);
+    });
     const content=parts.flat();
     if(!content.length)return [];
     // Keep single-topic answers in the student's voice; transitions introduce grouped evidence only.
     const anchor=group.anchor[de?0:1];
-    const intro=parts.filter(part=>part.length).length>1 && !content.some(s=>s.startsWith("[")) ?
+    const intro=parts.filter(part=>part.length).length>1 && !content.some(s=>s.startsWith("[")||/^(My coursework covered|In meinem Studium beschäftigte|Besonders interessieren|I am particularly interested)/.test(s)) ?
       typeof anchor==="function"?anchor(parts[1].length,parts[2].length):anchor : "";
     return [[intro,...content].filter(Boolean).join(" ")];
   });
+}
+function cvSection(text) {
+  const rows=text.split(/\r?\n/).map(s=>s.trim()).filter(s=>s&&!/^(?:n\/?a|none|not applicable|keine?|nicht zutreffend|entfällt)[.!]?$/i.test(s));
+  // Never separate continuation lines from their entry.
+  const month=s=>s.match(/^((?:19|20)\d{2})[-./](0?[1-9]|1[0-2])\b/);
+  if(rows.every(month)){
+    const key=s=>Number(month(s)[1])*12+Number(month(s)[2]);
+    rows.sort((a,b)=>key(b)-key(a));
+  }
+  return rows.join("\n");
 }
 function createFactualDraft(form, language, toolKey, generatedAt, options = {}) {
   const de = language === "de", warnings = [];
@@ -82,7 +104,7 @@ function createFactualDraft(form, language, toolKey, generatedAt, options = {}) 
     const cvPersonal = [`Name: ${name}`, form.currentCity ? `${label("currentCity")}: ${value("currentCity", true)}` : "", form.email ? `E-Mail: ${value("email", true)}` : "", form.phone ? `${de ? "Telefon" : "Phone"}: ${value("phone", true)}` : ""].filter(Boolean);
     lines = [de ? "LEBENSLAUF" : "CURRICULUM VITAE", `${de ? "Erstellt am" : "Generated"}: ${generatedAt}`, notice, "", de ? "PERSÖNLICHE DATEN" : "PERSONAL DETAILS", ...cvPersonal];
     for (const [key, text] of [["citizenship", de ? "Staatsangehörigkeit" : "Citizenship"], ["birthInfo", de ? "Geburtsdatum und -ort" : "Date and place of birth"]]) { const fact = value(key, true); if (fact) lines.push(`${text}: ${fact}`); }
-    for (const key of ["education", "schooling", "exchange", "tests", "professionalExperience", "researchProjects", "publications", "honors", "activities", "skills", "gapExplanation"]) { const fact = value(key); if (fact) lines.push("", label(key), fact); }
+    for (const key of ["education", "schooling", "exchange", "tests", "professionalExperience", "researchProjects", "publications", "honors", "activities", "skills", "gapExplanation"]) { const fact = cvSection(value(key)); if (fact) lines.push("", label(key), fact); }
   } else {
     lines = [de ? "MOTIVATIONSSCHREIBEN" : "MOTIVATION LETTER", `${de ? "Erstellt am" : "Generated"}: ${generatedAt}`, notice, "", ...personal, "", `${de ? "Bewerbung" : "Application"}: ${value("targetProgram", true) || (de ? "[Ziel ergänzen]" : "[Add target]")}`, "", de ? "Sehr geehrte Damen und Herren," : "Dear Admissions Committee,", ""];
     for (const paragraph of formatLetterParagraphs(value,de)) lines.push(paragraph, "");

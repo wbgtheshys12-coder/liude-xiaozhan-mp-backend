@@ -19,7 +19,9 @@ function reviewSource(order) {
   const doc=order?.snapshot?.document, tool=order?.productId==='cv_review'?'cv':'motivation';
   if(!doc||doc.type!==tool||!['de','en'].includes(doc.language)||!doc.form||typeof doc.form!=='object'||Array.isArray(doc.form))return null;
   const clean=typeof doc.unreviewedDraft==='string'?doc.unreviewedDraft.trim():'';
-  const full=/^(?:MOTIVATION(?:SSCHREIBEN| LETTER)|LEBENSLAUF|CURRICULUM VITAE)\s*(?:\r?\n)/i.test(clean)
+  const expected=tool==='cv'?(doc.language==='de'?'LEBENSLAUF':'CURRICULUM VITAE'):(doc.language==='de'?'MOTIVATIONSSCHREIBEN':'MOTIVATION LETTER');
+  const full=clean.split(/\r?\n/,1)[0].trim().toUpperCase()===expected && clean.length>expected.length && clean.length<=30000
+    && !/\b(?:es tut mir leid|as an ai|als ki-modell|i am sorry)\b/i.test(clean)
     && !/end of preview|ende der vorschau|preview ends here|付费前预览|[\u3400-\u9fff]/i.test(clean) ? clean.slice(0,30000) : '';
   return {tool,language:doc.language,form:doc.form,full};
 }

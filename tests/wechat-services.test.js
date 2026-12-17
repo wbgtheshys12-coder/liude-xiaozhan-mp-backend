@@ -60,9 +60,9 @@ test('human decision, private evidence, notice retries, partial refund and idemp
   const env={MP_ORDER_ENCRYPTION_KEY:'a'.repeat(32),MP_AFTER_SALES_WEBHOOK_URL:'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=fixture'};
   const service=require('../refunds').createRefunds({orders,wx,env,now:()=>time,
     cos:{active:true,putOnce:(k,b)=>files.set(k,b),getBuffer:k=>files.get(k)},
-    send:async(url,msg)=>{count++;if(count===1)throw Error();assert.match(msg.text.content,/example reason/);}});
+    send:async(url,msg)=>{count++;if(count===1)throw Error();assert.match(msg.text.content,/example reason/);assert.doesNotMatch(msg.text.content,/138-1234/);}});
   const id=o.id,proof=Buffer.from('89504e470d0a1a0a0001020304','hex').toString('base64');
-  const request={id,revision:paid.revision,reason:'example reason',confirmed:true,proof};
+  const request={id,revision:paid.revision,reason:'example reason +86 138-1234-5678',confirmed:true,proof};
   const pending=await service.request('u',request);
   assert.ok(!(JSON.stringify(orders.publicOrder(pending)).includes('private-orders')));
   assert.notEqual([...files.values()][0].toString('base64'),proof);
@@ -88,6 +88,7 @@ test('human decision, private evidence, notice retries, partial refund and idemp
   const sync=()=>service.decide('staff',{...decision,revision:orders.find(id).revision,action:'sync'});
   await sync();assert.deepEqual(posts[0],posts[1]);assert.equal(posts[1].amount.refund,5000);
   const done=await sync();assert.equal(done.status,'PAID');assert.equal(done.refundCase.state,'SUCCESS');
+  await service.tick();assert.equal(count,2);
   assert.equal(orders.publicOrder(done).canRequestRefund,false);
   await assert.rejects(sync());
 });
