@@ -56,6 +56,82 @@ def verified_academic_background(value, lang):
         if avg: text += f' Meine Durchschnittspunktzahl betrug {avg.group(1)}.'
         if gpa: text += f' Mein GPA betrug {gpa.group(1)}.'
     return text
+# Whole sentences only: never substitute these inside a different statement
+# (e.g. one containing a negation). Unknown wording follows the MT path.
+SENTENCES = {
+    '大学期间，我通过专业课程学习、老师介绍以及对未来职业发展的了解，逐渐认识到德国在工程技术领域，尤其是电气工程专业方面具有很强的优势':
+        ('My interest in studying in Germany grew during my undergraduate years. Through my courses, conversations with lecturers and research into career options, I came to appreciate Germany’s strengths in engineering, particularly electrical engineering.',
+         'Mein Interesse an einem Studium in Deutschland entwickelte sich während meines Bachelorstudiums. Durch Lehrveranstaltungen, Gespräche mit Lehrenden und die Beschäftigung mit meinen beruflichen Möglichkeiten lernte ich die Stärken Deutschlands in den Ingenieurwissenschaften kennen, insbesondere in der Elektrotechnik.'),
+    '德国高校注重理论与实践结合，工业基础扎实，电气相关行业发展成熟，这与我的专业背景和未来发展方向非常契合':
+        ('What appeals to me is the way German universities connect theory with practical work. Germany’s established electrical industry also offers a setting that fits my background and career goals.',
+         'An deutschen Hochschulen spricht mich besonders die Verbindung von Theorie und Praxis an. Auch die starke deutsche Elektroindustrie passt zu meinem bisherigen Werdegang und meinen beruflichen Zielen.'),
+    '我今后希望选择电气工程或电子信息相关专业方向':
+        ('I would like to specialise in electrical engineering or electronic information systems.',
+         'Fachlich möchte ich mich auf Elektrotechnik oder elektronische Informationssysteme spezialisieren.'),
+    '毕业后我计划就业，职业目标是进入电气标准件、新能源汽车零部件或相关制造企业工作，优先考虑研发、项目管理、质量管理或运营管理等岗位':
+        ('After graduation, I aim to work for a manufacturer of standard electrical components or parts for new energy vehicles, or in a related industry. I am particularly interested in research and development, project management, quality management and operations management.',
+         'Nach dem Abschluss möchte ich bei einem Hersteller von elektrischen Normteilen oder Komponenten für Fahrzeuge mit alternativen Antrieben oder in einem verwandten Industriezweig arbeiten. Besonders interessieren mich Forschung und Entwicklung sowie Projekt-, Qualitäts- und Betriebsmanagement.'),
+    '具体岗位会结合当时的就业机会和个人能力匹配情况来确定，但整体方向会围绕电气电子、汽车行业和智能制造展开':
+        ('While the specific role will depend on where my skills best match the opportunities available, my focus is on electrical and electronic systems, the automotive industry and smart manufacturing.',
+         'Welche Aufgabe ich übernehme, hängt davon ab, wo ich meine Fähigkeiten am besten einsetzen kann. Mein Schwerpunkt liegt dabei auf Elektrotechnik und Elektronik, der Automobilindustrie und der intelligenten Fertigung.'),
+}
+
+def structured_phrase(field, text, lang):
+    """Translate complete constructions before token protection splits the predicate."""
+    de = lang == 'de'
+    def pick(en, german):
+        return german if de else en
+    phrase = SENTENCES.get(text.rstrip('。'))
+    if phrase:
+        return pick(*phrase)
+    # Use reviewed wording only for complete matching clauses, never on a keyword alone.
+    if field == 'professionalExperience' and text.rstrip('。') == '负责全球供应商质量管理、质量体系审核与流程优化，推动问题闭环整改':
+        return pick('Managed supplier quality worldwide, audited quality systems, improved processes and followed corrective actions through to completion.',
+                    'Weltweites Lieferantenqualitätsmanagement, Auditierung von Qualitätssystemen, Prozessoptimierung und Nachverfolgung von Korrekturmaßnahmen bis zum Abschluss.')
+    if field == 'projectsInternships':
+        m = re.fullmatch(r'工作以后，我主要负责海内外供应商质量管理、供应商审核、项目质量问题跟踪及客户反馈闭环处理，并参与([\u4e00-\u9fff]+)相关项目。?', text)
+        sectors = {'德国汽车行业':('the German automotive industry','die deutsche Automobilindustrie'), '汽车行业':('the automotive industry','die Automobilindustrie')}
+        if m and m[1] in sectors:
+            sector = pick(*sectors[m[1]])
+            return pick(f'In my subsequent work, I managed supplier quality in China and abroad and conducted supplier audits. I tracked quality issues in individual projects and followed up on customer feedback until the issues were resolved. My work also included projects involving {sector}.',
+                        f'Im Berufsleben war ich für das Qualitätsmanagement bei Lieferanten im In- und Ausland zuständig und führte Lieferantenaudits durch. Ich verfolgte Qualitätsprobleme in Projekten und bearbeitete Kundenrückmeldungen bis zur Klärung. Zudem wirkte ich an Projekten mit, die {sector} betrafen.')
+    if field == 'interestedDirections':
+        m = re.fullmatch(r'我希望在德国学习期间重点学习(.+?)等课程，并积极参与实验、项目实践和企业实习，提高自己的理论水平和实际应用能力。?', text)
+        if m:
+            subjects = {'电气工程':('electrical engineering','Elektrotechnik'), '电子信息':('electronic information systems','elektronische Informationssysteme'),
+                        '自动化控制':('automatic control','Regelungstechnik'), '工业通信':('industrial communication','industrielle Kommunikation'),
+                        '传感器技术':('sensor technology','Sensorik'), '智能制造':('smart manufacturing','intelligente Fertigung'),
+                        '汽车电子':('automotive electronics','Fahrzeugelektronik')}
+            topics = re.split('[、及]', m[1])
+            if len(topics)>1 and all(t in subjects for t in topics):
+                items = [pick(*subjects[t]) for t in topics]
+                names = ', '.join(items[:-1]) + pick(' and ', ' und ') + items[-1]
+                return pick(f'During my studies in Germany, I would like to focus on {names}. Through laboratory work, practical projects and industry placements, I hope to deepen my understanding of the theory and learn to apply it in practice.',
+                            f'In Deutschland möchte ich meine Kenntnisse in folgenden Bereichen vertiefen: {names}. Durch Laborarbeit, praktische Projekte und Industriepraktika möchte ich theoretische Zusammenhänge besser verstehen und das Gelernte anwenden.')
+    if field == 'relevantCourses':
+        m = re.fullmatch(r'(?:本科阶段，)?我(?:系统)?学习了(?:[^，。]+相关课程，)?包括(.+?)等课程。?', text)
+        if m:
+            courses = re.split('[、，]', m[1])
+            names = {'电路理论':('circuit theory','Schaltungstheorie'), '电机学':('electrical machines','elektrische Maschinen'),
+                     '电力电子学':('power electronics','Leistungselektronik'), '自动控制原理':('control theory','Regelungstechnik'),
+                     '电力系统分析':('power system analysis','Analyse elektrischer Energiesysteme')}
+            if len(courses)>1 and all(c in names for c in courses):
+                items = [pick(*names[c]) for c in courses]
+                return pick('My undergraduate coursework included ', 'Zu meinen Studienfächern gehörten ') + ', '.join(items[:-1]) + pick(' and ', ' und ') + items[-1] + '.'
+    if field == 'projectsInternships':
+        m = re.fullmatch(r'本科阶段，我(参与并主持|参与|主持)了(.+项目)，主要负责实验数据采集、图像处理、模型训练与结果分析。?', text)
+        if m and m[2] in TERMS:
+            project = pick(*TERMS[m[2]])
+            role = pick('took part in','beteiligte ich mich an einem') if m[1]=='参与' else pick('led','leitete ich ein')
+            return pick(f'As an undergraduate, I {role} a {project}. I collected experimental data, processed images, trained models and analysed the results.',
+                        f'Im Bachelorstudium {role} {project}. Dabei erhob ich Versuchsdaten, verarbeitete Bilder, trainierte Modelle und wertete die Ergebnisse aus.')
+    if field == 'researchProjects':
+        m = re.fullmatch(r'使用([A-Za-z0-9._+-]+)、([A-Za-z0-9._+-]+)及支持向量机，最高分类准确率(\d+(?:\.\d+)?)%。?', text)
+        if m:
+            return pick(f'Methods: {m[1]}, {m[2]} and support vector machines; peak classification accuracy: {m[3]}%',
+                        f'Methoden: {m[1]}, {m[2]} und Support-Vector-Maschinen; höchste Klassifikationsgenauigkeit: {m[3]} %')
+    return None
+
 def run():
     data=json.load(sys.stdin); lang=data['language']; fields=data['fields']
     if lang not in ('de','en'): raise ValueError('Unsupported language')
@@ -65,11 +141,17 @@ def run():
         nonlocal count
         part=part.strip()
         if not part: return
+        structured = structured_phrase(field, part, lang)
+        if structured:
+            rows.append([field, structured, None, separator]); return
         if part in TERMS:
             rows.append([field, TERMS[part][0 if lang=='en' else 1], None, separator]); return
-        date_cell=re.fullmatch(r'(\d{4}-\d{2})\s*[–-]\s*(\d{4}-\d{2}|bis heute|present)', part)
+        date_cell=re.fullmatch(r'(\d{4}[-.]\d{2})\s*(?:[–—~-]|至|到|bis|to)\s*(\d{4}[-.]\d{2}|(?:bis\s+)?heute|present|至今|今|现在)', part, re.I)
         if date_cell:
-            rows.append([field, f'{date_cell.group(1)} – {date_cell.group(2)}', None, separator]); return
+            start,end = [v.replace('.', '-') for v in date_cell.groups()]
+            if not end[0].isdigit():
+                end = 'heute' if lang == 'de' else 'present'
+            rows.append([field, f'{start} – {end}', None, separator]); return
         score=re.fullmatch(r'平均分\s*(\d+(?:\.\d+)?)\s*[，,;；]\s*绩点\s*(\d+(?:\.\d+)?)', part)
         if score:
             translated=(f'Average score: {score.group(1)}; GPA: {score.group(2)}' if lang=='en'
@@ -104,14 +186,17 @@ def run():
             if verified:
                 rows.append([field, verified, None, '\n']); continue
         if field == 'targetProgram' and value.strip() == '电气工程硕士':
-            rows.append([field, 'Master of Science in Electrical Engineering' if lang == 'en' else 'Masterstudium Elektrotechnik', None, '\n']); continue
+            rows.append([field, "Master's programme in Electrical Engineering" if lang == 'en' else 'Masterstudium Elektrotechnik', None, '\n']); continue
         # Already Latin personal names must stay exact, never be translated.
         if field in ('latinName','name','birthInfo') and not re.search('[\u3400-\u9fff]',value):
             rows.append([field,value,None,'\n']); continue
         if field in ('education','schooling','tests','professionalExperience','researchProjects','publications','honors','activities','skills') and ' | ' in value:
             for line in value.splitlines():
                 for index,cell in enumerate(line.split(' | ')):
-                    queue_piece(field,cell,'\n' if index==0 else ' | ')
+                    if index == 1 and field in ('education','schooling','professionalExperience') and not re.search('[\u3400-\u9fff]',cell):
+                        rows.append([field,cell.strip(),None,' | '])
+                    else:
+                        queue_piece(field,cell,'\n' if index==0 else ' | ')
             continue
         sentences=re.split(r'(?<=[。！？])|\n+',value)
         parts=[]

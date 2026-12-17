@@ -2326,6 +2326,14 @@ function scoreProgram(program, context) {
   const exactPoints = Math.min(18, exactTargetHits.length * 6);
   addScoreBreakdown(breakdown, "项目文本命中目标词", exactPoints);
   score += exactPoints;
+  // The broad electrical domain also includes communications. Reward an explicit
+  // programme title, never university names or mentions buried in prerequisites.
+  const electricalTitle = /电气工程|电机工程|electrical engineering|elektrotechnik/i;
+  if (electricalTitle.test(context.primaryTargetText) &&
+      electricalTitle.test(program.programDisplayName || program.programTitle || program.program || "")) {
+    score += 9;
+    addScoreBreakdown(breakdown, "专业名称直接对应电气工程", 9);
+  }
 
   const keywordPoints = Math.min(12, keywordHits.length * 3);
   addScoreBreakdown(breakdown, "专业库关键词", keywordPoints);

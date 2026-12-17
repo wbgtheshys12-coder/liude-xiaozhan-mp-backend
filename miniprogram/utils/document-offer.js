@@ -48,11 +48,14 @@ function cvTimelineError(form = {}, now = new Date()) {
   if (!spans.some(s => s.key === "education" || s.key === "schooling")) return "请先填写带起止年月的教育经历。";
   spans.sort((a,b)=>a.start-b.start);
   let end = spans[0].end;
+  const gaps = [];
   for (const span of spans.slice(1)) {
-    if (span.start > end + 1) return `时间线缺少 ${format(end+1)} 至 ${format(span.start-1)}，请补充真实情况后再生成。`;
+    if (span.start > end + 1) gaps.push([end+1,span.start-1]);
     end = Math.max(end,span.end);
   }
-  return end < current-1 ? `时间线缺少 ${format(end+1)} 至 ${format(current-1)}，请补充真实情况后再生成。` : "";
+  if (end < current-1) gaps.push([end+1,current-1]);
+  const missing = gaps.map(([a,b]) => a===b ? format(a) : format(a)+" 至 "+format(b));
+  return missing.length ? "时间线缺少 "+missing.join("、")+"。请在经历或时间空档说明中逐行补充真实情况；单月的起止年月填相同值。" : "";
 }
 
 module.exports = { firstLetterParagraph, letterPreview, cvPreview, cvTimelineError };
