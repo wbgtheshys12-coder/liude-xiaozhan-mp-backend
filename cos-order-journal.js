@@ -1,12 +1,11 @@
 'use strict';
 const crypto=require('node:crypto');
 const {createServiceOrders}=require('./service-orders');
-const prefix='private-orders/v1';
 const name=n=>String(n).padStart(12,'0')+'.bin';
 const hash=b=>crypto.createHash('sha256').update(b).digest('hex');
 const unavailable=()=>Object.assign(Error('订单存储未就绪，请稍后刷新，勿重复支付。'),{statusCode:503});
 const writes=new Set('create cancelTestOrder bindCheckout paid simulatePaid useTestRecommendation update shareRecommendation contact deliver claimReminder settleReminder retryReminder startReviewDraft finishReviewDraft change'.split(' '));
-function createJournal({cos,secret,options}){
+function createJournal({cos,secret,options,prefix='private-orders/v1'}){
   let ready=false,rows=[],seq=0,previous='',tail=Promise.resolve();
   const key=crypto.createHash('sha256').update(secret||'').digest();
   const path=n=>prefix+'/'+name(n);

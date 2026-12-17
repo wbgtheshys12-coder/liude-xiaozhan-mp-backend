@@ -4,15 +4,19 @@ const {PLANS,TERMS_VERSION}=require('./service-orders');
 const {createMiniProgramPayParams}=require('./payment');
 const fail=(message,statusCode=409)=>{throw Object.assign(new Error(message),{statusCode});};
 const number=id=>'LDWX'+crypto.createHash('sha256').update(id).digest('hex').slice(0,28);
-function createWechatServices({orders,payment,appid,ownerOf,onPaid,durable,env=process.env}){
+function createWechatServices({orders,payment,appid,ownerOf,onPaid,durable,env=process.env,penny=false}){
+  const trade=id=>penny?'LDWXZ'+number(id).slice(5):number(id);
+  const validPenny=o=>o.productId==='admin_penny'&&o.amountFen===1&&o.id.startsWith('penny_');
   const busy=new Set();
   const config=()=>payment.getConfiguration();
   const selected=()=>env.MP_SERVICE_PAYMENT_PROVIDER==='wechat';
-  const ready=()=>selected()&&durable()&&config().ready&&env.MP_SERVICE_FRAMEWORK_VISIBLE==='true';
+  const ready=()=>selected()&&durable()&&(penny?
+    env.MP_PAYMENT_ENABLED==='false'&&config().configurationComplete&&!config().ready:
+    config().ready&&env.MP_SERVICE_FRAMEWORK_VISIBLE==='true');
   function validate(o){
     const c=config();
     if(!o||o.testMode||o.checkoutProvider!=='wechat'||o.checkoutAppId!==appid||
-      o.checkoutSellerId!==c.secrets.mchid||o.wxTradeNo!==number(o.id))fail('微信支付订单不匹配。');
+      o.checkoutSellerId!==c.secrets.mchid||o.wxTradeNo!==trade(o.id)||(penny&&!validPenny(o)))fail('微信支付订单不匹配。');
     return o;
   }
   async function settle(tx){
@@ -39,7 +43,7 @@ function createWechatServices({orders,payment,appid,ownerOf,onPaid,durable,env=p
   async function checkout(o,openid){
     if(!ready())fail('微信收款尚未开放。',503);
     if(!openid||ownerOf(openid)!==o.owner||o.testMode||o.status!=='AWAITING_PAYMENT'||o.termsVersion!==TERMS_VERSION||
-      !PLANS.some(p=>p.id===o.productId&&p.amountFen===o.amountFen))fail('请刷新并核对订单。');
+      !(penny?validPenny(o):PLANS.some(p=>p.id===o.productId&&p.amountFen===o.amountFen)))fail('请刷新并核对订单。');
     if(busy.has(o.id))fail('订单正在处理中，请勿重复提交。');
     busy.add(o.id);
     try{
@@ -47,7 +51,7 @@ function createWechatServices({orders,payment,appid,ownerOf,onPaid,durable,env=p
       if(o.productId==='recommendation_10'&&orders.list(o.owner).some(x=>x.id!==o.id&&x.productId===o.productId&&x.checkoutProvider==='wechat'&&x.status==='PAID'))fail('请先使用已付款的推荐订单。');
       o=await orders.bindCheckout(o.id,'wechat',appid,s.mchid);
       if(!o.wxTradeNo&&o.snapshot?.document?.unreviewedDraft)o=await orders.change(o.id,row=>{delete row.snapshot.document.unreviewedDraft;});
-      if(!o.wxTradeNo)o=await orders.change(o.id,row=>{row.wxTradeNo=number(row.id);});
+      if(!o.wxTradeNo)o=await orders.change(o.id,row=>{row.wxTradeNo=trade(row.id);});
       validate(o);
       if(o.wxPrepay){
         o=await sync(o);

@@ -11,6 +11,15 @@
     <button class="primary-button secondary" bindtap="copyAccountStorageKey">复制课程绑定标识</button>
   </view>
 
+  <view wx:if="{{penny}}" class="panel ui-surface">
+    <text class="section-title">管理员实付测试 · ¥0.01</text>
+    <text class="tip">真实扣款，每人限一笔，不开通服务。支付后需在这里申请原路退款。</text>
+    <text class="field">{{penny.label}}</text>
+    <text wx:if="{{penny.trade}}" class="tip" selectable="true">商户订单号：{{penny.trade}}</text>
+    <button wx:if="{{penny.canPay && (penny.status == 'NEW' || penny.status == 'AWAITING_PAYMENT')}}" class="ui-cta" disabled="{{pennyBusy}}" data-action="pay" bindtap="pennyAction">微信实付 ¥0.01</button>
+    <button wx:if="{{penny.status == 'PAID' || penny.status == 'REFUND_REQUESTED'}}" class="ui-cta" disabled="{{pennyBusy}}" data-action="refund" bindtap="pennyAction">申请原路退款 ¥0.01</button>
+    <button wx:if="{{penny.id}}" class="ui-secondary" disabled="{{pennyBusy}}" data-action="refresh" bindtap="pennyAction">刷新支付与退款状态</button>
+  </view>
   <view class="panel payment-panel">
     <view wx:if="{{serviceCatalog.visible}}" class="panel service-options ui-surface">
       <text class="section-title">留学服务方案</text>

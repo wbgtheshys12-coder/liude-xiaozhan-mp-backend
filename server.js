@@ -180,6 +180,8 @@ const journal=process.env.MP_ORDER_STORAGE==='cos-v1'?require('./cos-order-journ
 const serviceOrders=journal?journal.orders:createServiceOrders(orderOptions);
 const alipayWeb = createAlipayWeb({orders:serviceOrders,readBuffer,durable:externalPersistentDataDirConfigured});
 const reviewReminders=createReviewReminders({orders:serviceOrders});
+const pennyApi=require('./admin-penny');
+const penny=journal&&pennyApi.createPenny({cos:cosStorage,payment:paymentService,appid:WECHAT_APPID,ownerOf:createUserStorageKey});
 async function queuePaidDraft(order){
   if(!OFFLINE_DOCUMENT_TRANSLATION||!reviewSource(order)||reviewSource(order).full)return;
   try{
@@ -5891,7 +5893,7 @@ async function handlePaymentNotification(req, res) {
     const result = await paymentService.handleNotification(req.headers, rawBody, async ({ openid, feature, order }) => {
       if(feature==='serviceOrder')await serviceOrders.paid({id:order.clientRequestId,productId:order.productId,amountFen:order.amountFen,paymentId:order.outTradeNo});
       else grantUserEntitlement(openid, feature);
-    },wxServices.settle);
+    },tx=>tx.out_trade_no.startsWith('LDWXZ')?penny.settle(tx):wxServices.settle(tx));
     sendJson(res, 200, { code: "SUCCESS", message: "成功", processed: result.processed });
   } catch (error) {
     console.error("payment notification failed:", error.message);
@@ -5976,6 +5978,18 @@ const server = http.createServer(async (req, res) => {
     sendJson(res,503,{error:'订单数据迁移中，请稍后刷新。'});return;
   }
   if(!journal&&!freezeOrders&&await alipayWeb.route(req,res,url))return;
+  if(url.pathname==='/api/mp/payment/admin-penny'){
+    const session=requireSession(req,res);if(!session)return;
+    const role=getSessionRoles(session),headers={'Cache-Control':'private, no-store'};
+    if(req.method!=='POST'||!pennyApi.allowed(session,role)||MP_ALLOW_DEV_LOGIN||!penny?.ready()){
+      sendJson(res,403,{error:'未开放此操作。'},headers);return;
+    }
+    try{
+      const result=await penny.run(session,role,JSON.parse(await readBody(req)));
+      sendJson(res,200,{ok:true,...result},headers);
+    }catch{sendJson(res,409,{error:'操作未确认，请刷新核对微信账单，不要重复支付。'},headers);}
+    return;
+  }
   if(url.pathname==='/api/mp/services/catalog'&&req.method==='GET'){
     const config=alipayWeb.configuration(),catalog=serviceOrders.catalog();
     const internalTestCheckout=canTestServiceCheckout(getSession(req));
@@ -6182,6 +6196,7 @@ const server = http.createServer(async (req, res) => {
       wechatServiceOrdersV1:true,
       cosOrderJournal:journal?(journal.ready()?'ready':'unavailable'):'disabled',
       orderMigration,
+      adminPennyStorage:Boolean(penny?.ready()&&!MP_ALLOW_DEV_LOGIN),
       wechatServiceCheckoutReady:wxServices.ready(),
       deployCommit: String(process.env.RENDER_GIT_COMMIT || "").slice(0, 40),
       aboutPosterAvailable: fs.existsSync(path.join(__dirname, "assets", "about-us-20260830.jpg")),
@@ -6586,6 +6601,7 @@ initializeCosPersistence()
     if(!wxServices.selected())throw Error('WeChat provider required');
     try{
       await journal.init();
+      try{await penny.init();}catch{console.error('Admin test ledger unavailable');}
       if(orderMigration==='inactive')orderMigration='replayed';
     }catch{console.error('Order journal unavailable; checkout blocked');}
   }})

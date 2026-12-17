@@ -58,6 +58,47 @@ Page({
     });
     this.loadProfile();
     this.loadServices();
+    if(!this.pennyLock){
+      this.setData({penny:null});
+      if(roles.isOwner||roles.isPlatformAdmin)this.pennyAction();
+    }
+  },
+
+  async pennyAction(event){
+    if(this.pennyLock)return;
+    const action=event?.currentTarget?.dataset?.action||'status';
+    const token=getApp().globalData.token;
+    const current=this.data.penny;
+    const call=(op,id,confirmed=false)=>api.request({url:'/api/mp/payment/admin-penny',method:'POST',data:{action:op,id:id||'',confirmed}});
+    this.pennyLock=true;
+    this.setData({pennyBusy:true});
+    try{
+      const money=action==='pay'||action==='refund';
+      if(money){
+        const paying=action==='pay';
+        const yes=await new Promise(resolve=>wx.showModal({
+          title:paying?'确认真实支付 ¥0.01？':'确认原路退款 ¥0.01？',
+          content:paying?'向杭州智航云创科技有限公司支付 1 分，仅用于验证收款，不开通服务。付款后请在此处申请原路退款。':'仅退回本人此次测试的 1 分至原支付渠道，实际到账以微信账单为准。',
+          confirmText:paying?'去微信支付':'确认退款',success:r=>resolve(r.confirm),fail:()=>resolve(false)
+        }));
+        if(!yes||token!==getApp().globalData.token)return;
+      }
+      let result=await call(action,current?.id,money);
+      if(result.payment&&token===getApp().globalData.token){
+        this.setData({penny:{id:result.id,label:'正在核对支付结果，请勿重复支付'}});
+        try{await requestPayment(result.payment);}catch{}
+        if(token!==getApp().globalData.token)return;
+        result=await call('refresh',result.id);
+      }
+      if(token!==getApp().globalData.token)return;
+      const labels={NEW:'尚未测试',AWAITING_PAYMENT:'待支付 · 已扣款请先刷新',PAID:'支付成功，请申请退款',REFUND_REQUESTED:'已申请，请核对后继续退款',REFUNDING:'退款处理中，请稍后刷新',REFUNDED:'微信已确认退款',REFUND_EXCEPTION:'退款异常，请核对商户平台',CLOSED:'订单已关闭'};
+      this.setData({penny:{...result,label:labels[result.status]||'请核对微信账单'}});
+    }catch{
+      if(action!=='status')wx.showModal({title:'尚未确认结果',content:'请刷新状态并核对微信账单，勿重复支付。',showCancel:false});
+    }finally{
+      this.pennyLock=false;
+      this.setData({pennyBusy:false});
+    }
   },
 
   async loadServices(){

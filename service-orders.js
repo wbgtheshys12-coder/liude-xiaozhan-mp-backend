@@ -28,7 +28,16 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
   const all=()=>read(file);
   const save=records=>{if(!write(file,records))fail('订单保存失败，请稍后重试。',503);};
   const find=id=>all().find(o=>o.id===id);
-  function create(owner,body,{testMode=false}={}) {
+  function create(owner,body,{testMode=false,adminPenny=false}={}) {
+    if(adminPenny){
+      const records=all(),existing=records.find(o=>o.owner===owner);
+      if(existing)return existing;
+      const now=new Date().toISOString();
+      const order={id:'penny_'+crypto.createHash('sha256').update(owner).digest('hex'),owner,
+        productId:'admin_penny',amountFen:1,title:'留德小栈管理员支付验证',status:'AWAITING_PAYMENT',
+        termsVersion:TERMS_VERSION,snapshot:{},createdAt:now,updatedAt:now,revision:1};
+      save([...records,order]);return order;
+    }
     const plan=PLANS.find(p=>p.id===body.productId);if(!plan)fail('服务项目不存在。');
     if(body.termsVersion!==TERMS_VERSION||body.acceptedTerms!==true||body.shareWithTeacher!==true)fail('请阅读服务范围、免责声明并同意向文书老师提供本单资料。');
     const key=String(body.clientRequestId||'');if(!/^[\w-]{8,80}$/.test(key))fail('请求标识无效。');
