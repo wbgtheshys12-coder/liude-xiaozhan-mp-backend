@@ -3787,10 +3787,10 @@ async function handleRecommend(req, res) {
 
     const payload = await localEngine.createRecommendation(body);
     if(wxServices.ready()&&Array.isArray(payload.recommendations))payload.recommendations=payload.recommendations.slice(0,Number(body.recommendationCount||2));
-    if(testOrder?.testMode)await serviceOrders.useTestRecommendation(getSessionStorageKey(session),testOrder.id);
-    else if(testOrder){
+    if(testOrder){
       if(!(payload.recommendations?.length>2&&payload.recommendations.length<=10)){sendJson(res,200,{...payload,notice:'未获得更多匹配项，本次权益已保留。'});return;}
-      await serviceOrders.change(testOrder.id,o=>{
+      if(testOrder.testMode)await serviceOrders.useTestRecommendation(getSessionStorageKey(session),testOrder.id,payload.recommendations);
+      else await serviceOrders.change(testOrder.id,o=>{
         if(o.status!=='PAID'||o.owner!==getSessionStorageKey(session))throw new Error('Order changed');
         o.status='DELIVERED';o.recommendationResult=payload.recommendations;
       });
@@ -6060,7 +6060,7 @@ const server = http.createServer(async (req, res) => {
         const records=serviceOrders.list(admin?undefined:owner).map(order=>{
           const visible=serviceOrders.publicOrder(order,{staff:admin});
           if(!admin&&order.paymentId&&['PAID','REVIEWING','NEEDS_INFO','DELIVERED'].includes(order.status))visible.canDownloadDraft=Boolean(reviewSource(order)?.full||order.reviewDraft?.state==='READY');
-          if(order.status!=='DELIVERED')delete visible.recommendationResult;
+          if(admin||order.status!=='DELIVERED')delete visible.recommendationResult;
           return compact ? {...visible,snapshot:undefined} : visible;
         });
         sendJson(res,200,{ok:true,canCancelTestOrders:canCancelTestServiceOrder(session),...(admin?{reviewRemindersConfigured:reviewReminders.configured(),testReviewRemindersConfigured:testReviewReminders.configured()}:{}),records},{'Cache-Control':'private, no-store'});return;
@@ -6146,6 +6146,7 @@ const server = http.createServer(async (req, res) => {
           if(simulate){
             if(body.confirmed!==true){sendJson(res,400,{error:'请先确认模拟付款。'});return;}
             const updated=await serviceOrders.simulatePaid(owner,order.id);
+            if(!order.paymentId)await queuePaidDraft(updated);
             sendJson(res,200,{ok:true,order:serviceOrders.publicOrder(updated)},{'Cache-Control':'no-store'});return;
           }
           if(order.status!=='AWAITING_PAYMENT'){sendJson(res,409,{error:'当前测试订单无需重复付款。'});return;}

@@ -123,9 +123,10 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
   function unusedTestRecommendation(owner){
     return all().find(order=>order.owner===owner&&order.testMode===true&&order.status==='PAID'&&order.productId==='recommendation_10'&&!order.testRecommendationUsed);
   }
-  function useTestRecommendation(owner,id){
+  function useTestRecommendation(owner,id,results){
     const rows=all(),order=rows.find(item=>item.id===id);
     if(order?.owner!==owner||!order.testMode||order.productId!=='recommendation_10'||order.status!=='PAID'||order.testRecommendationUsed)fail('模拟推荐权益已用完。',409);
+    order.recommendationResult=results;
     order.testRecommendationUsed=true;order.status='DELIVERED';order.updatedAt=new Date().toISOString();order.revision++;save(rows);
   }
   function update(owner,id,body,admin=false){
