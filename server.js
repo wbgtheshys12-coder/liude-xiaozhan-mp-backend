@@ -200,7 +200,6 @@ function paidRecommendation(session){
 const testReviewReminders=createReviewReminders({orders:serviceOrders,testMode:true});
 const refundEnv={...process.env,MP_AFTER_SALES_WEBHOOK_URL:afterSalesTarget()};
 const refunds=require('./refunds').createRefunds({orders:serviceOrders,wx:wxServices,cos:cosStorage,env:refundEnv});
-let refundProbe='idle';
 const testRecommendationInFlight=new Set();
 const reviewedFiles=createReviewedFiles({directory:path.join(MP_DATA_DIR,'reviewed-files'),persistent:externalPersistentDataDirConfigured,cos:cosStorage});
 
@@ -6237,7 +6236,6 @@ const server = http.createServer(async (req, res) => {
       recommendationFileReplayDisabled: true,
       adminStudentDossiersEnabled: true,
       refundNoticeConfigured:refunds.configured(false),refundTestNoticeConfigured:refunds.configured(true),refundExecutionEnabled:refunds.enabled(),
-      refundProbe,
       adminTestOrderCancellationEnabled: true,
       webSeparated: true,
       wechatConfigured: Boolean(WECHAT_APPID && WECHAT_SECRET),
@@ -6647,9 +6645,6 @@ initializeCosPersistence()
         void refunds.tick().catch(()=>console.warn('Refund processing deferred'));
       },5000);
       reminderTimer.unref();
-      if(process.env.RENDER==='true'&&journal?.ready()&&process.env.MP_PAYMENT_ENABLED==='false'){
-        require('./refund-probe')(refundEnv,cosStorage,state=>{refundProbe=state;}).catch(()=>{refundProbe='unconfirmed';});
-      }
       server.once('close',()=>clearInterval(reminderTimer));
       console.log(`Liude Xiaozhan Mini Program adapter running at http://127.0.0.1:${PORT}`);
       console.log("Recommendation engine: mini-program standalone");
