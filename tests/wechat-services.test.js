@@ -53,6 +53,44 @@ for(const [product,total] of [['motivation_review',58800],['cv_review',19900],['
     assert.deepEqual(methods,['POST','GET']);
   });
 }
+test('human decision, private evidence, notice retries, partial refund and idempotent recovery',async()=>{
+  const {wx,o,orders,tx,state}=setup();
+  await wx.checkout(o,'u');const paid=await wx.settle(tx);
+  let time=0,count=0,files=new Map(),posts=[];
+  const env={MP_ORDER_ENCRYPTION_KEY:'a'.repeat(32),MP_AFTER_SALES_WEBHOOK_URL:'https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=fixture'};
+  const service=require('../refunds').createRefunds({orders,wx,env,now:()=>time,
+    cos:{active:true,putOnce:(k,b)=>files.set(k,b),getBuffer:k=>files.get(k)},
+    send:async(url,msg)=>{count++;if(count===1)throw Error();assert.match(msg.text.content,/example reason/);}});
+  const id=o.id,proof=Buffer.from('89504e470d0a1a0a0001020304','hex').toString('base64');
+  const request={id,revision:paid.revision,reason:'example reason',confirmed:true,proof};
+  const pending=await service.request('u',request);
+  assert.ok(!(JSON.stringify(orders.publicOrder(pending)).includes('private-orders')));
+  assert.notEqual([...files.values()][0].toString('base64'),proof);
+  assert.ok((await service.proof(id)).image.endsWith(proof));
+  await service.tick();time+=61000;await service.tick();
+  assert.equal(orders.find(id).refundCase.notice,'SENT');
+  const decision={id,confirmed:true,reply:'example response',action:'reject',revision:orders.find(id).revision};
+  const rejected=await service.decide('staff',decision);assert.equal(rejected.status,'PAID');
+  const second=await service.request('u',{...request,revision:rejected.revision});
+  const approve={...decision,action:'approve',amountFen:5000,revision:second.revision};
+  await assert.rejects(service.decide('staff',approve));
+  env.MP_WECHAT_REFUNDS_ENABLED='true';
+  state.refund=(method,p)=>{
+    if(method==='POST'){
+      posts.push(p);if(posts.length===1)throw Error('timeout');
+      return {...p,status:'PROCESSING',refund_id:'rf'};
+    }
+    return {...posts[0],status:'SUCCESS',refund_id:'rf'};
+  };
+  const first=await service.decide('staff',approve);
+  assert.equal(first.status,'REFUNDING');
+  await assert.rejects(service.decide('staff',approve));
+  const sync=()=>service.decide('staff',{...decision,revision:orders.find(id).revision,action:'sync'});
+  await sync();assert.deepEqual(posts[0],posts[1]);assert.equal(posts[1].amount.refund,5000);
+  const done=await sync();assert.equal(done.status,'PAID');assert.equal(done.refundCase.state,'SUCCESS');
+  assert.equal(orders.publicOrder(done).canRequestRefund,false);
+  await assert.rejects(sync());
+});
 test('refunded order cannot be reopened by a delayed payment',async()=>{
   const {wx,o,orders,tx}=setup();
   await wx.checkout(o,'u');

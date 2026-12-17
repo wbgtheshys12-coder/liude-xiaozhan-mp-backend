@@ -216,7 +216,7 @@
     renderDossierDetail(dossier);
     if(selected?.error)$('dossierDetail').textContent=selected.error.message;
     const labels={CLOSED:'已关闭',REFUNDING:'退款中',REFUNDED:'已退款',REFUND_EXCEPTION:'退款异常',AWAITING_PAYMENT:'未付款',PAID:'已付款，待处理',REVIEWING:'老师核对中',NEEDS_INFO:'待学生补充',DELIVERED:'已交付',REFUND_REQUESTED:'退款申请待处理',TEST_CANCELED:'测试订单已撤销'};
-    const priority={PAID:0,REVIEWING:1,NEEDS_INFO:2,DELIVERED:3,REFUND_REQUESTED:4,AWAITING_PAYMENT:5,TEST_CANCELED:6};
+    const priority={REFUND_REQUESTED:-3,REFUND_EXCEPTION:-2,REFUNDING:-1,PAID:0,REVIEWING:1,NEEDS_INFO:2,DELIVERED:3,AWAITING_PAYMENT:5,TEST_CANCELED:6};
     const selectedIds=new Set(dossier?.orders.map(order=>order.id)||[]);
     const records=(services.records||[]).filter(order=>!dossier||selectedIds.has(order.id)).sort((a,b)=>Number(b.id===target)-Number(a.id===target)||(priority[a.status]??9)-(priority[b.status]??9)||String(b.createdAt).localeCompare(String(a.createdAt)));
     $('serviceOrdersList').innerHTML=records.map(order=>{
@@ -232,10 +232,10 @@
       const cancel=services.canCancelTestOrders && order.testMode && order.status!=='TEST_CANCELED'
         ? '<p><button class="danger-button cancel-test-order" type="button">撤销测试订单</button></p>'
         : order.status==='TEST_CANCELED' ? `<p class="fine-print">已撤销 · ${escapeHtml(displayDate(order.testCanceledAt))} · 保留测试记录，不触发退款。</p>` : '';
-      const transitions=({PAID:['REVIEWING','REFUND_REQUESTED'],REVIEWING:['NEEDS_INFO','DELIVERED','REFUND_REQUESTED'],NEEDS_INFO:['REVIEWING','REFUND_REQUESTED'],DELIVERED:['REVIEWING','REFUND_REQUESTED']}[order.status]||[]).filter(status=>order.checkoutProvider==='wechat'&&order.productId==='recommendation_10'?status==='REFUND_REQUESTED':!review||status!=='DELIVERED');
+      const transitions=review?({PAID:['REVIEWING'],REVIEWING:['NEEDS_INFO'],NEEDS_INFO:['REVIEWING'],DELIVERED:['REVIEWING']}[order.status]||[]):[];
       const contact=review && ['PAID','REVIEWING','NEEDS_INFO'].includes(order.status) ? order.reviewContact ? '<p>已向学生发出站内联系，请在客服消息中继续沟通。</p>' : `<p><strong>待办：主动联系学生</strong></p><label>站内留言<textarea class="review-message" maxlength="800">你好，我是留德小栈文书老师。已收到你的订单，我会核对文书。请回复确认目标高校、专业及最晚提交日期；如有学校的最新文书要求，也请告诉我。</textarea></label><button class="review-contact">发送给本订单学生</button>` : '';
       const delivery=review && order.status==='REVIEWING' ? `<fieldset><legend>交付带标注的人工核对版</legend><label>PDF（最多 8 MB）<input type="file" class="review-file" accept=".pdf,application/pdf"></label><label>核对说明（学生可见）<textarea class="review-note" maxlength="600" placeholder="本次核对内容、仍需学生确认的事实和提交要求"></textarea></label><label><input type="checkbox" class="review-marked">已完成人工核对，并在文件内标注核对状态</label><button class="review-deliver" ${order.reviewContact?'':'disabled'}>上传并交付</button></fieldset>` : '';
-      return `<article class="card${order.id===target?' focused-order':''}" id="service-card-${escapeHtml(order.id)}" data-order="${escapeHtml(order.id)}" data-revision="${order.revision}"><h3>${order.testMode?'【内部模拟 · 未扣款】':''}${escapeHtml(order.title)} · ¥${(order.amountFen/100).toFixed(2)}</h3><p>${escapeHtml(labels[order.status]||order.status)}</p><p class="fine-print">订单 ${escapeHtml(order.id)} · 账号 ${escapeHtml(order.owner)}</p>${!dossier && order.paymentId && !["AWAITING_PAYMENT","TEST_CANCELED"].includes(order.status)?`<p><a href="${orderHash(order.id)}">查看学生档案</a></p>`:""}<p>${escapeHtml(order.teacherNote||'')}</p>${alert}${draft}${contact}${delivery}${cancel}${order.delivery&&order.status==='DELIVERED'?'<p>已交付：'+escapeHtml(order.delivery.label)+'</p>':''}${order.checkoutProvider==='wechat'&&['REFUND_REQUESTED','REFUNDING'].includes(order.status)?'<button class="wx-refund">'+(order.status==='REFUNDING'?'查询退款进度':'原路全额退款')+'</button>':''}${transitions.length?`<label>处理状态<select class="service-status">${transitions.map(s=>`<option value="${s}">${labels[s]}</option>`).join('')}</select></label><label>处理说明 / 交付内容<textarea class="service-note" maxlength="4000"></textarea></label><button class="service-update" data-id="${escapeHtml(order.id)}" data-revision="${order.revision}">保存处理结果</button>`:''}</article>`;
+      return `<article class="card${order.id===target?' focused-order':''}" id="service-card-${escapeHtml(order.id)}" data-order="${escapeHtml(order.id)}" data-revision="${order.revision}"><h3>${order.testMode?'【内部模拟 · 未扣款】':''}${escapeHtml(order.title)} · ¥${(order.amountFen/100).toFixed(2)}</h3><p>${escapeHtml(labels[order.status]||order.status)}</p><p class="fine-print">订单 ${escapeHtml(order.id)} · 账号 ${escapeHtml(order.owner)}</p>${!dossier && order.paymentId && !["AWAITING_PAYMENT","TEST_CANCELED"].includes(order.status)?`<p><a href="${orderHash(order.id)}">查看学生档案</a></p>`:""}<p>${escapeHtml(order.teacherNote||'')}</p>${alert}${draft}${contact}${delivery}${cancel}${order.delivery&&order.status==='DELIVERED'?'<p>已交付：'+escapeHtml(order.delivery.label)+'</p>':''}${refundPanel(order,services.refundsEnabled)}${!order.refundCase&&order.checkoutProvider==='wechat'&&['REFUND_REQUESTED','REFUNDING'].includes(order.status)?'<button class="wx-refund">'+(order.status==='REFUNDING'?'查询退款进度':'原路全额退款')+'</button>':''}${transitions.length?`<label>处理状态<select class="service-status">${transitions.map(s=>`<option value="${s}">${labels[s]}</option>`).join('')}</select></label><label>处理说明 / 交付内容<textarea class="service-note" maxlength="4000"></textarea></label><button class="service-update" data-id="${escapeHtml(order.id)}" data-revision="${order.revision}">保存处理结果</button>`:''}</article>`;
     }).join('')||'<p>暂无服务订单。</p>';
     if(target && changed)$('dossierDetail').scrollIntoView({block:'start'});
     const payload = await api("/api/mp/admin/payment-orders");
@@ -536,7 +536,56 @@
   $("removeVideoButton").addEventListener("click", () => removeVideo().catch((error) => setMessage(error.message)));
   $("courseVideoUrl").addEventListener("input", () => setVideoStatus({}));
   $("courseForm").addEventListener("submit", (event) => saveCourse(event).catch((error) => setMessage(error.message)));
+  function refundPanel(o,enabled){
+    const r=o.refundCase;
+    if(!r)return '';
+    const available=o.testMode||enabled;
+    const money=(o.amountFen/100).toFixed(2);
+    const title={PENDING:'等待人工审批',REJECTED:'申请已拒绝',SUBMITTING:'已批准，待核实提交结果',PROCESSING:'微信退款中',SUCCESS:r.approvedFen===o.amountFen?'已全额退款':'已部分退款 · 保留原服务',EXCEPTION:'退款异常，请核对商户平台'}[r.state];
+    const notice={SENT:'已发送',PENDING:'待发送',RETRYING:'自动重试中',FAILED:'发送失败'}[r.notice];
+    return `<fieldset><legend>退款 · ${title}</legend>
+      <p>${escapeHtml(displayDate(r.requestedAt))} · ${escapeHtml(r.reason)}</p>
+      <p class="fine-print">企业微信群：${notice} ${r.notice==='FAILED'?'<button data-refund="retryNotice">重发提醒</button>':''}</p>
+      ${r.hasProof?'<button data-refund="proof">查看凭证</button>':''}
+      ${r.approvedFen?'<strong>批准 ¥'+(r.approvedFen/100).toFixed(2)+'</strong>':''}
+      <p>${escapeHtml(r.reply||'')}</p>
+      ${r.checkRequired?'<p>微信结果未确认，请核对原退款单。请勿另行转账。</p>':''}
+      ${r.state==='PENDING'&&o.status==='REFUND_REQUESTED'?`
+        <label>处理说明（学生可见）<textarea class="refund-reply" maxlength="500"></textarea></label>
+        <label>退款金额（元，最多 ${money}）<input class="refund-amount" type="number" step="0.01" min="0.01" max="${money}" value="${money}"></label>
+        <p>部分退款保留服务，每单只允许一次成功退款。全额退款终止服务。</p>
+        ${available?'<button data-refund="approve">'+(o.testMode?'模拟批准':'批准并原路退款')+'</button>':'正式退款未授权'}
+        <button data-refund="reject">拒绝并恢复服务</button>`:''}
+      ${available&&['SUBMITTING','PROCESSING'].includes(r.state)?'<button data-refund="sync">核对并继续原退款</button>':''}</fieldset>`;
+  }
+  async function handleRefund(btn){
+    const card=btn.closest('article'),action=btn.dataset.refund,id=card.dataset.order;
+    const body={action,id,revision:Number(card.dataset.revision),confirmed:true};
+    if(action==='proof'){
+      const {image}=await api('/api/mp/admin/service-orders/refund-proof',{method:'POST',body:JSON.stringify({id})});
+      const img=document.createElement('img');img.width=280;img.alt='退款凭证';img.src=image;
+      btn.replaceWith(img);return;
+    }
+    if(['approve','reject'].includes(action)){
+      body.reply=card.querySelector('.refund-reply').value.trim();
+      if(!body.reply)throw Error('请填写处理说明');
+      if(action==='approve'){
+        const amount=card.querySelector('.refund-amount');
+        if(!amount.checkValidity()||!/^\d+(?:\.\d{1,2})?$/.test(amount.value))throw Error('请核对退款金额');
+        body.amountFen=Math.round(Number(amount.value)*100);
+      }
+    }
+    if(!confirm([card.querySelector('h3').textContent,id,btn.textContent+(body.amountFen?' ¥'+(body.amountFen/100).toFixed(2):''),body.reply||''].join('\n')))return;
+    await api('/api/mp/admin/service-orders/refund-decision',{method:'POST',body:JSON.stringify(body)});
+    await loadPayments();
+  }
   document.addEventListener("click", (event) => {
+    const decision=event.target.closest('button[data-refund]');
+    if(decision){
+      decision.disabled=true;
+      handleRefund(decision).catch(e=>setMessage(e.message)).finally(()=>decision.disabled=false);
+      return;
+    }
     const cancelOrder=event.target.closest('.cancel-test-order');
     if(cancelOrder){
       const card=cancelOrder.closest('article'), id=card.dataset.order, revision=Number(card.dataset.revision);

@@ -53,6 +53,24 @@
         <text class="service-state {{item.status == 'DELIVERED' ? 'complete' : ''}}">{{item.status == 'TEST_CANCELED' ? '测试订单已撤销' : item.status == 'AWAITING_PAYMENT' ? '待付款' : item.status == 'PAID' ? (item.testMode ? '模拟付款成功，未扣款' : '已付款，待处理') : item.status == 'REVIEWING' ? '老师核对中' : item.status == 'NEEDS_INFO' ? '待补充资料' : item.status == 'DELIVERED' ? '已交付' : item.status == 'REFUNDED' ? '已退款' : item.status == 'REFUNDING' ? '退款中' : item.status == 'CLOSED' ? '已关闭' : item.status == 'REFUND_EXCEPTION' ? '退款异常，请联系老师' : '退款申请待处理'}}</text>
         <text class="tip">{{item.testMode ? '参考标价：' + item.priceText + ' · 不扣款' : '订单金额：' + item.priceText}}</text>
         <text wx:if="{{item.teacherNote}}" class="tip">{{item.teacherNote}}</text>
+        <view wx:if="{{item.refundCase}}" class="reviewed-note">
+          <text class="product-title">{{item.testMode?'模拟退款':'退款进度'}} · {{item.refundLabel}}</text>
+          <text class="tip">申请理由：{{item.refundCase.reason}}</text>
+          <text wx:if="{{item.refundMoney}}" class="tip">批准金额：¥{{item.refundMoney}}</text>
+          <text wx:if="{{item.refundCase.reply}}" class="tip">处理说明：{{item.refundCase.reply}}</text>
+          <text class="tip">点击上方「刷新状态」查看最新结果</text>
+        </view>
+        <block wx:if="{{item.canRequestRefund}}">
+          <button wx:if="{{refundId != item.id}}" class="ui-secondary" data-id="{{item.id}}" bindtap="editRefund">{{item.testMode?'模拟申请退款':'申请退款'}}</button>
+          <view wx:else class="reviewed-note">
+            <text class="product-title">退款理由（必填）</text>
+            <textarea maxlength="500" value="{{refundReason}}" bindinput="refundInput" placeholder="请说明遇到的问题及退款诉求"/>
+            <text class="tip">可附一张 JPG/PNG（不超过 1 MB），请遮挡证件、账号等敏感信息。</text>
+            <button class="ui-secondary" bindtap="pickProof" disabled="{{serviceBusy}}">{{hasProof?'已选图片 · 点击移除':'添加凭证（选填）'}}</button>
+            <button class="ui-cta" bindtap="submitRefund" disabled="{{serviceBusy}}">提交人工审核</button>
+            <button class="ui-secondary" bindtap="editRefund" disabled="{{serviceBusy}}">取消</button>
+          </view>
+        </block>
         <text class="tip" wx:if="{{item.status == 'PAID' && item.productId == 'recommendation_10'}}">请到院校专业匹配选择 10 所，使用本次服务。</text>
         <view wx:for="{{item.recommendationResult}}" wx:for-item="rec" wx:key="program" class="tip">{{rec.university}} · {{rec.program}}</view>
         <view class="service-order-actions">

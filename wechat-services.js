@@ -75,15 +75,28 @@ function createWechatServices({orders,payment,appid,ownerOf,onPaid,durable,env=p
     const o=validate(orders.find(id));
     if(!o.paymentId?.startsWith('wx:')||o.revision!==revision||!['REFUND_REQUESTED','REFUNDING'].includes(o.status)||confirm!==true)fail('请核对退款订单状态。');
     const no='RF'+o.wxTradeNo;
+    const r=o.refundCase;
+    const amount=r?r.approvedFen:o.amountFen;
+    if(r&&(!['SUBMITTING','PROCESSING'].includes(r.state)||o.status!=='REFUNDING'||!Number.isSafeInteger(amount)||amount<1||amount>o.amountFen))fail('退款尚未批准。');
     const base='/v3/refund/domestic/refunds';
-    const result=o.status==='REFUNDING'?await payment.signedRequest(base+'/'+no,'GET'):
-      await payment.signedRequest(base,'POST',{out_trade_no:o.wxTradeNo,out_refund_no:no,amount:{refund:o.amountFen,total:o.amountFen,currency:'CNY'}});
-    if(result.out_trade_no!==o.wxTradeNo||result.out_refund_no!==no||result.amount?.refund!==o.amountFen||
+    const query=r?r.state==='PROCESSING':o.status==='REFUNDING';
+    const result=query?await payment.signedRequest(base+'/'+no,'GET'):
+      await payment.signedRequest(base,'POST',{out_trade_no:o.wxTradeNo,out_refund_no:no,amount:{refund:amount,total:o.amountFen,currency:'CNY'}});
+    if(result.out_trade_no!==o.wxTradeNo||result.out_refund_no!==no||result.amount?.refund!==amount||
+      (o.refundId&&o.refundId!==result.refund_id)||
       result.amount.total!==o.amountFen||result.amount.currency!=='CNY'||!result.refund_id)fail('退款信息不一致，请核对商户平台。');
     return orders.change(id,row=>{
       if(row.revision!==revision)fail('请刷新订单。');
       row.refundId=result.refund_id;
       row.status=result.status==='SUCCESS'?'REFUNDED':result.status==='PROCESSING'?'REFUNDING':'REFUND_EXCEPTION';
+      if(r){
+        const current=row.refundCase;
+        current.state=row.status==='REFUND_EXCEPTION'?'EXCEPTION':result.status;
+        current.checkRequired=false;current.failures=0;
+        current.queries=(current.queries||0)+1;
+        current.nextQuery=Date.now()+(current.queries<=5?60000:Math.min(1800000,300000*(current.queries-5)));
+        if(result.status==='SUCCESS'&&amount<row.amountFen)row.status=current.previous;
+      }
     });
   }
   return {selected,ready,settle,sync,checkout,refund};

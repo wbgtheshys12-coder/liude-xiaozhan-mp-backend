@@ -224,7 +224,11 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
   }
   function publicOrder(order,{staff=false}={}) {
     if(!order)return order;
-    const {delivery,reviewContact,reviewReminder,reviewDraft,sharedRecommendation,testCancellation,wxPrepay,...rest}=order;
+    const {delivery,reviewContact,reviewReminder,reviewDraft,sharedRecommendation,testCancellation,wxPrepay,refundHistory,refundCase,...rest}=order;
+    const refunds=require('./refunds');
+    rest.refundCase=refunds.summary(order,staff);
+    rest.canRequestRefund=!!refunds.eligible(order);
+    if(staff||order.status!=='DELIVERED')delete rest.recommendationResult;
     const source=staff&&isReviewOrder(order)?reviewSource(order):null;
     return {...rest,testCanceledAt:testCancellation?.at||null,recommendationSharedAt:sharedRecommendation?.sharedAt || null,reviewContact:reviewContact?{sentAt:reviewContact.sentAt}:null,
       ...(staff?{reviewReminder:reviewReminder&&{state:reviewReminder.state,sentAt:reviewReminder.sentAt},

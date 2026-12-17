@@ -64,6 +64,42 @@ Page({
     }
   },
 
+  editRefund(event){
+    if(this.data.serviceBusy)return;
+    this.refundImage='';
+    this.setData({refundId:event.currentTarget.dataset.id||'',refundReason:'',hasProof:false});
+  },
+  refundInput(event){this.setData({refundReason:event.detail.value});},
+  pickProof(){
+    if(this.data.hasProof){this.refundImage='';this.setData({hasProof:false});return;}
+    const id=this.data.refundId;
+    wx.chooseMedia({count:1,mediaType:['image'],sizeType:['compressed'],success:res=>{
+      const file=res.tempFiles[0];
+      if(!file||file.size>1048576)return wx.showToast({title:'请选择 1 MB 内的图片',icon:'none'});
+      wx.getFileSystemManager().readFile({filePath:file.tempFilePath,encoding:'base64',success:r=>{
+        if(this.data.refundId===id){this.refundImage=r.data;this.setData({hasProof:true});}
+      },fail:()=>wx.showToast({title:'图片读取失败',icon:'none'})});
+    }});
+  },
+  async submitRefund(){
+    if(this.data.serviceBusy)return;
+    const id=this.data.refundId,reason=this.data.refundReason.trim();
+    const order=this.data.serviceOrders.find(o=>o.id===id);
+    if(!order||!reason)return wx.showToast({title:'请填写退款理由',icon:'none'});
+    this.setData({serviceBusy:true});
+    try{
+      const yes=await new Promise(resolve=>wx.showModal({title:order.testMode?'模拟申请 · 不退钱':'确认申请退款？',
+        content:'申请后暂停本单服务和下载。理由摘要将发至内部售后群，凭证仅供后台核实。审核结果请在订单中查看。',confirmText:'确认提交',
+        success:r=>resolve(r.confirm),fail:()=>resolve(false)}));
+      if(!yes)return;
+      await api.request({url:'/api/mp/service-orders/refund-request',method:'POST',data:{id,reason,revision:order.revision,confirmed:true,proof:this.refundImage||''}});
+      this.refundImage='';
+      this.setData({refundId:'',refundReason:'',hasProof:false});
+      wx.showToast({title:'已提交，待人工审批',icon:'none'});
+      await this.loadServices();
+    }catch(e){wx.showModal({title:'请核对订单状态',content:e.message||'请刷新后确认是否已提交',showCancel:false});}
+    finally{this.setData({serviceBusy:false});}
+  },
   async pennyAction(event){
     if(this.pennyLock)return;
     const action=event?.currentTarget?.dataset?.action||'status';
@@ -79,16 +115,26 @@ Page({
         const yes=await new Promise(resolve=>wx.showModal({
           title:paying?'确认真实支付 ¥0.01？':'确认原路退款 ¥0.01？',
           content:paying?'向杭州智航云创科技有限公司支付 1 分，仅用于验证收款，不开通服务。付款后请在此处申请原路退款。':'仅退回本人此次测试的 1 分至原支付渠道，实际到账以微信账单为准。',
-          confirmText:paying?'去微信支付':'确认退款',success:r=>resolve(r.confirm),fail:()=>resolve(false)
+          confirmText:paying?'确认支付':'确认退款',success:r=>resolve(r.confirm),fail:()=>{
+            wx.showToast({title:'确认框打开失败，未提交',icon:'none'});
+            resolve(false);
+          }
         }));
         if(!yes||token!==getApp().globalData.token)return;
       }
-      let result=await call(action,current?.id,money);
+      if(action!=='status')wx.showLoading({title:action==='pay'?'正在下单':action==='refund'?'正在申请退款':'正在查询',mask:true});
+      let result;
+      try{result=await call(action,current?.id,money);}
+      finally{if(action!=='status')wx.hideLoading();}
       if(result.payment&&token===getApp().globalData.token){
         this.setData({penny:{id:result.id,label:'正在核对支付结果，请勿重复支付'}});
-        try{await requestPayment(result.payment);}catch{}
+        let interruption='';
+        try{await requestPayment(result.payment);}catch(err){
+          interruption=/cancel/i.test(err?.errMsg||'')?'已取消支付':'收银台未完成支付，请核对微信账单';
+        }
         if(token!==getApp().globalData.token)return;
         result=await call('refresh',result.id);
+        if(interruption&&result.status==='AWAITING_PAYMENT')wx.showToast({title:interruption,icon:'none'});
       }
       if(token!==getApp().globalData.token)return;
       const labels={NEW:'尚未测试',AWAITING_PAYMENT:'待支付 · 已扣款请先刷新',PAID:'支付成功，请申请退款',REFUND_REQUESTED:'已申请，请核对后继续退款',REFUNDING:'退款处理中，请稍后刷新',REFUNDED:'微信已确认退款',REFUND_EXCEPTION:'退款异常，请核对商户平台',CLOSED:'订单已关闭'};
@@ -115,6 +161,8 @@ Page({
     const paymentProducts=new Set(catalog?.visible ? catalog.plans.filter(p=>p.checkoutEnabled).map(p=>p.id) : []);
     const serviceOrders=(result?.records||this.data.serviceOrders).map(order=>({
       ...order,
+      refundLabel:({PENDING:'等待人工审批',REJECTED:'申请未通过，服务已恢复',SUBMITTING:'已批准，正在核实退款',PROCESSING:'微信退款处理中',SUCCESS:order.refundCase?.approvedFen===order.amountFen?'已全额退款':'已部分退款，保留原服务',EXCEPTION:'退款异常，请联系售后'})[order.refundCase?.state],
+      refundMoney:order.refundCase?.approvedFen?(order.refundCase.approvedFen/100).toFixed(2):'',
       priceText:`¥${(order.amountFen/100).toFixed(2)}`,
       checkoutEnabled:Boolean(result)&&Boolean(order.testMode)===Boolean(catalog?.internalTestCheckout)&&paymentProducts.has(order.productId),
       cancelTestEnabled:result?.canCancelTestOrders===true&&order.testMode===true&&order.status!=='TEST_CANCELED'

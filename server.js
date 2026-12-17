@@ -198,6 +198,7 @@ function paidRecommendation(session){
   return serviceOrders.list(getSessionStorageKey(session)).find(o=>!o.testMode&&o.status==='PAID'&&o.productId==='recommendation_10'&&o.paymentId?.startsWith('wx:'));
 }
 const testReviewReminders=createReviewReminders({orders:serviceOrders,testMode:true});
+const refunds=require('./refunds').createRefunds({orders:serviceOrders,wx:wxServices,cos:cosStorage});
 const testRecommendationInFlight=new Set();
 const reviewedFiles=createReviewedFiles({directory:path.join(MP_DATA_DIR,'reviewed-files'),persistent:externalPersistentDataDirConfigured,cos:cosStorage});
 
@@ -6027,12 +6028,25 @@ const server = http.createServer(async (req, res) => {
     sendJson(res,200,{ok:true,dossier},headers);return;
   }
   const reviewPaths=['/api/mp/admin/service-orders/contact','/api/mp/admin/service-orders/deliver','/api/mp/admin/service-orders/draft','/api/mp/admin/service-orders/reminder/retry','/api/mp/service-orders/reviewed-file','/api/mp/service-orders/recommendation'];
+  reviewPaths.push('/api/mp/service-orders/refund-request','/api/mp/admin/service-orders/refund-decision','/api/mp/admin/service-orders/refund-proof');
   if([...reviewPaths,'/api/mp/service-orders/draft','/api/mp/service-orders/sync','/api/mp/admin/service-orders/refund','/api/mp/service-orders','/api/mp/service-orders/checkout','/api/mp/service-orders/simulate-payment','/api/mp/service-orders/update','/api/mp/admin/service-orders'].includes(url.pathname)){
     const session=requireSession(req,res);if(!session)return;
     const admin=url.pathname.startsWith('/api/mp/admin/service-orders');
     if(admin&&!isAdminSession(session)){sendJson(res,403,{error:'需要后台管理权限。'});return;}
     try{
       const owner=getSessionStorageKey(session);
+      if(url.pathname.endsWith('/refund-proof')||url.pathname.endsWith('/refund-decision')||url.pathname.endsWith('/refund-request')){
+        const headers={'Cache-Control':'private, no-store'};
+        if(req.method!=='POST'||(admin?!getSessionRoles(session).isAdminWeb:session.mode!=='user')){
+          sendJson(res,403,{error:'无权操作。'},headers);return;
+        }
+        const body=JSON.parse((await readBuffer(req,1450000)).toString('utf8'));
+        if(url.pathname.endsWith('/refund-proof')){
+          sendJson(res,200,await refunds.proof(body.id),headers);return;
+        }
+        const order=admin?await refunds.decide(owner,body):await refunds.request(owner,body);
+        sendJson(res,200,{ok:true,order:serviceOrders.publicOrder(order) },headers);return;
+      }
       if(req.method==='GET'&&url.pathname.endsWith('/draft')){
         if(!admin)serviceOrders.owned(owner,url.searchParams.get('id'));
         const order=serviceOrders.draftOrder(url.searchParams.get('id'));
@@ -6063,7 +6077,7 @@ const server = http.createServer(async (req, res) => {
           if(admin||order.status!=='DELIVERED')delete visible.recommendationResult;
           return compact ? {...visible,snapshot:undefined} : visible;
         });
-        sendJson(res,200,{ok:true,canCancelTestOrders:canCancelTestServiceOrder(session),...(admin?{reviewRemindersConfigured:reviewReminders.configured(),testReviewRemindersConfigured:testReviewReminders.configured()}:{}),records},{'Cache-Control':'private, no-store'});return;
+        sendJson(res,200,{ok:true,canCancelTestOrders:canCancelTestServiceOrder(session),...(admin?{refundsEnabled:refunds.enabled(),reviewRemindersConfigured:reviewReminders.configured(),testReviewRemindersConfigured:testReviewReminders.configured()}:{}),records},{'Cache-Control':'private, no-store'});return;
       }
       if(req.method!=='POST'){sendJson(res,405,{error:'不支持的操作。'});return;}
       if(url.pathname.endsWith('/deliver')){
@@ -6089,6 +6103,7 @@ const server = http.createServer(async (req, res) => {
         sendJson(res,200,{ok:true,status:order.status});return;
       }
       if(url.pathname.endsWith('/refund')){
+        if(serviceOrders.find(body.id)?.refundCase){sendJson(res,409,{error:'请使用退款审批流程。'});return;}
         if(!getSessionRoles(session).isAdminWeb||process.env.MP_WECHAT_REFUNDS_ENABLED!=='true'){sendJson(res,403,{error:'暂未授权后台退款，请由财务核对。'});return;}
         const order=await wxServices.refund(body.id,body.revision,body.confirmed);
         sendJson(res,200,{ok:true,status:order.status});return;
@@ -6120,7 +6135,12 @@ const server = http.createServer(async (req, res) => {
           return appendJsonlRecord(MP_MESSAGES_FILE,{id,direction:'staff',content:(order.testMode?'【内部测试】':'')+'【文书老师主动联系】'+message,senderLabel:getMessageSenderLabel(session),user:{storageKey:order.owner},createdAt:new Date().toISOString()});
         });
       }
-      else if(admin)result=await serviceOrders.update(owner,body.id,body,true);
+      else if(admin){
+        if(body.status==='REFUND_REQUESTED'){
+          sendJson(res,409,{error:'请由学生在本人订单中填写理由并发起退款。'});return;
+        }
+        result=await serviceOrders.update(owner,body.id,body,true);
+      }
       else if(url.pathname==='/api/mp/service-orders'){
         if((body.testMode===true||isStaffMiniSession(session))&&!canTestServiceCheckout(session)){sendJson(res,403,{error:'当前账号没有模拟付款权限。'});return;}
         result=await serviceOrders.create(owner,body,{testMode:canTestServiceCheckout(session)});
@@ -6208,6 +6228,7 @@ const server = http.createServer(async (req, res) => {
       recommendationReviewedTranscriptReuseEnabled: true,
       recommendationFileReplayDisabled: true,
       adminStudentDossiersEnabled: true,
+      refundNoticeConfigured:refunds.configured(false),refundTestNoticeConfigured:refunds.configured(true),refundExecutionEnabled:refunds.enabled(),
       adminTestOrderCancellationEnabled: true,
       webSeparated: true,
       wechatConfigured: Boolean(WECHAT_APPID && WECHAT_SECRET),
@@ -6614,6 +6635,7 @@ initializeCosPersistence()
       const reminderTimer=setInterval(()=>{
         if(freezeOrders||journal&&!journal.ready())return;
         for(const worker of [reviewReminders,testReviewReminders])void worker.tick().catch(()=>console.warn("Review reminder state could not be updated"));
+        void refunds.tick().catch(()=>console.warn('Refund processing deferred'));
       },5000);
       reminderTimer.unref();
       server.once('close',()=>clearInterval(reminderTimer));
