@@ -67,6 +67,16 @@ test('paid review order: teacher initiates contact, uploads labelled PDF, only s
   assert.equal(downloaded.status,200);
   assert.match(downloaded.headers.get('cache-control'),/no-store/);
   assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),pdf);
+  const ticket=downloaded.headers.get('x-delivery-ticket');
+  assert.ok(ticket);
+  const receipt=(stage,auth=token)=>call('/api/mp/service-orders/reviewed-file',auth,{id,ticket,stage});
+  assert.equal((await receipt('opened',admin)).status,404);
+  assert.equal((await receipt('sent')).status,400);
+  for(const stage of ['received','opened','opened'])assert.equal((await receipt(stage)).status,200);
+  const audited=(await call(url,admin)).data.records.find(o=>o.id===id);
+  for(const stage of ['sent','received','opened'])assert.equal(audited.pdfAudit[stage].count,1);
+  assert.equal(audited.pdfAudit.recent,undefined);
+  assert.equal((await call('/api/mp/service-orders',token)).data.records.find(o=>o.id===id).pdfAudit,undefined);
   const recommendation={recommendations:[{university:'Example University',program:'Mechatronics',matchPercent:84}]};
   const sharePath='/api/mp/service-orders/recommendation';
   assert.equal((await call(sharePath,admin,{id,recommendation,shareWithTeacher:true})).status,404);

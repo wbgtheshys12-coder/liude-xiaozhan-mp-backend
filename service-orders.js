@@ -90,6 +90,24 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
     save(records);
     return order;
   }
+  function pdfEvent(owner,id,ticket,stage){
+    const rows=all(),order=rows.find(o=>o.id===id&&o.owner===owner);
+    if(!order||!order.delivery||!ticket||typeof ticket!=='string')fail('交付文件不存在',404);
+    const audit=order.pdfAudit ||= {recent:[]};
+    const now=new Date().toISOString();
+    if(stage==='issued'){
+      if(order.status!=='DELIVERED')fail('文件当前不可下载',409);
+      audit.recent.unshift({ticket,issued:now,version:order.delivery.checkedAt});
+      audit.recent.length=Math.min(12,audit.recent.length);
+    }else{
+      const entry=audit.recent.find(e=>e.ticket===ticket);
+      if(!entry||!['sent','received','opened'].includes(stage))fail('下载凭据无效',400);
+      if(entry[stage])return;
+      entry[stage]=now;
+    }
+    const stats=audit[stage] ||= {count:0,first:now};
+    stats.count++;stats.last=now;save(rows);
+  }
   function change(id,mutate){
     const rows=all(),o=rows.find(x=>x.id===id);
     if(!o)fail('订单不存在。',404);
@@ -227,18 +245,18 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
   }
   function publicOrder(order,{staff=false}={}) {
     if(!order)return order;
-    const {delivery,reviewContact,reviewReminder,reviewDraft,sharedRecommendation,testCancellation,wxPrepay,refundHistory,refundCase,...rest}=order;
+    const {pdfAudit,delivery,reviewContact,reviewReminder,reviewDraft,sharedRecommendation,testCancellation,wxPrepay,refundHistory,refundCase,...rest}=order;
     const refunds=require('./refunds');
     rest.refundCase=refunds.summary(order,staff);
     rest.canRequestRefund=!!refunds.eligible(order);
     if(staff||order.status!=='DELIVERED')delete rest.recommendationResult;
     const source=staff&&isReviewOrder(order)?reviewSource(order):null;
-    return {...rest,testCanceledAt:testCancellation?.at||null,recommendationSharedAt:sharedRecommendation?.sharedAt || null,reviewContact:reviewContact?{sentAt:reviewContact.sentAt}:null,
+    return {...rest,...(staff&&pdfAudit?{pdfAudit:{sent:pdfAudit.sent,received:pdfAudit.received,opened:pdfAudit.opened}}:{}),testCanceledAt:testCancellation?.at||null,recommendationSharedAt:sharedRecommendation?.sharedAt || null,reviewContact:reviewContact?{sentAt:reviewContact.sentAt}:null,
       ...(staff?{reviewReminder:reviewReminder&&{state:reviewReminder.state,sentAt:reviewReminder.sentAt},
         draftState:source?.full||reviewDraft?.state==='READY'?'READY':reviewDraft?.state==='GENERATING'&&Date.now()-reviewDraft.startedAt>=1800000?'FAILED':reviewDraft?.state||(source?'NEEDS_GENERATION':'MISSING')}:{snapshot:undefined}),
       delivery:delivery?{label:delivery.label,checkedAt:delivery.checkedAt,note:delivery.note,filename:delivery.filename,size:delivery.size}:null};
   }
   function catalog(){return {ok:true,enabled:enabled(),termsVersion:TERMS_VERSION,purchaseNoticeVersion:PURCHASE_NOTICE_VERSION,contactReminderVersion:CONTACT_REMINDER_VERSION,disclaimer:DISCLAIMER,purchaseNotice:PURCHASE_NOTICE,plans:PLANS.map(p=>({...p,priceText:`¥${(p.amountFen/100).toFixed(2)}`})),notice:'收费方案准备中，不会自动扣款。企业支付宝账号不等于微信小程序支付能力；资料齐备及验收后才开放收款。'};}
-  return {change,create,owned,find,cancelTestOrder,bindCheckout,paid,simulatePaid,unusedTestRecommendation,useTestRecommendation,update,shareRecommendation,catalog,contact,deliver,readyToDeliver,publicOrder,claimReminder,settleReminder,retryReminder,draftOrder,startReviewDraft,finishReviewDraft,list:owner=>all().filter(o=>owner===undefined||o.owner===owner),file};
+  return {pdfEvent,change,create,owned,find,cancelTestOrder,bindCheckout,paid,simulatePaid,unusedTestRecommendation,useTestRecommendation,update,shareRecommendation,catalog,contact,deliver,readyToDeliver,publicOrder,claimReminder,settleReminder,retryReminder,draftOrder,startReviewDraft,finishReviewDraft,list:owner=>all().filter(o=>owner===undefined||o.owner===owner),file};
 }
 module.exports={createServiceOrders,PLANS,TERMS_VERSION,PURCHASE_NOTICE_VERSION,CONTACT_REMINDER_VERSION,PURCHASE_NOTICE,DISCLAIMER,REVIEW_LABEL,reviewSource};

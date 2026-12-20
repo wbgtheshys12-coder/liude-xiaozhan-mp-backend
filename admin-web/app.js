@@ -536,14 +536,23 @@
   $("removeVideoButton").addEventListener("click", () => removeVideo().catch((error) => setMessage(error.message)));
   $("courseVideoUrl").addEventListener("input", () => setVideoStatus({}));
   $("courseForm").addEventListener("submit", (event) => saveCourse(event).catch((error) => setMessage(error.message)));
+  function pdfUsage(o){
+    if(!o.delivery)return '';
+    const a=o.pdfAudit||{};
+    const rows=[['sent','服务器发出'],['received','手机确认收到'],['opened','微信确认打开']].map(([key,title])=>{
+      const s=a[key];
+      return title+'：'+(s?Number(s.count)+' 次 · 首次 '+escapeHtml(new Date(s.first).toLocaleString('zh-CN'))+' · 最近 '+escapeHtml(new Date(s.last).toLocaleString('zh-CN')):'暂无记录');
+    });
+    return '<fieldset><legend>交付 PDF 使用记录 · 退款审核参考</legend>'+rows.join('<br>')+'<p>未回传不代表未使用；打开不等于另存。请结合服务履行情况人工审核。</p></fieldset>';
+  }
   function refundPanel(o,enabled){
     const r=o.refundCase;
-    if(!r)return '';
+    if(!r)return pdfUsage(o);
     const available=o.testMode||enabled;
     const money=(o.amountFen/100).toFixed(2);
     const title={PENDING:'等待人工审批',REJECTED:'申请已拒绝',SUBMITTING:'已批准，待核实提交结果',PROCESSING:'微信退款中',SUCCESS:r.approvedFen===o.amountFen?'已全额退款':'已部分退款 · 保留原服务',EXCEPTION:'退款异常，请核对商户平台'}[r.state];
     const notice={SENT:'已发送',PENDING:'待发送',RETRYING:'自动重试中',FAILED:'发送失败'}[r.notice];
-    return `<fieldset><legend>退款 · ${title}</legend>
+    return pdfUsage(o)+`<fieldset><legend>退款 · ${title}</legend>
       <p>${escapeHtml(displayDate(r.requestedAt))} · ${escapeHtml(r.reason)}</p>
       <p class="fine-print">企业微信群：${r.state==='PENDING'?notice:'申请已处理'} ${r.state==='PENDING'&&r.notice==='FAILED'?'<button data-refund="retryNotice">重发提醒</button>':''}</p>
       ${r.hasProof?'<button data-refund="proof">查看凭证</button>':''}

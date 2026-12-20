@@ -6067,13 +6067,22 @@ const server = http.createServer(async (req, res) => {
         res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','Content-Length':bytes.length,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
         res.end(bytes);return;
       }
+      if(req.method==='POST'&&!admin&&url.pathname.endsWith('/reviewed-file')){
+        const {id,ticket,stage}=JSON.parse(await readBody(req)||'{}');
+        if(!['received','opened'].includes(stage)){sendJson(res,400,{error:'无效的下载状态'});return;}
+        await serviceOrders.pdfEvent(owner,id,ticket,stage);
+        sendJson(res,200,{ok:true});return;
+      }
       if(req.method==='GET'&&url.pathname.endsWith('/reviewed-file')){
         const order=serviceOrders.owned(owner,url.searchParams.get('id'));
         if(order.status!=='DELIVERED'||!order.delivery){sendJson(res,404,{error:'人工核对版尚未交付。'});return;}
         let bytes;
         try {bytes=await reviewedFiles.read(order.delivery);}
         catch {sendJson(res,503,{error:'暂时无法读取核对文件，请联系文书老师。'});return;}
-        res.writeHead(200,{'Content-Type':'application/pdf','Content-Length':bytes.length,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(order.delivery.filename)}`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
+        const ticket=crypto.randomUUID();
+        await serviceOrders.pdfEvent(owner,order.id,ticket,'issued');
+        res.once('finish',()=>Promise.resolve().then(()=>serviceOrders.pdfEvent(owner,order.id,ticket,'sent')).catch(()=>console.warn('PDF transfer audit incomplete')));
+        res.writeHead(200,{'X-Delivery-Ticket':ticket,'Content-Type':'application/pdf','Content-Length':bytes.length,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(order.delivery.filename)}`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
         res.end(bytes);return;
       }
       if(req.method==='GET'&&url.pathname.endsWith('/service-orders')){
@@ -6110,7 +6119,7 @@ const server = http.createServer(async (req, res) => {
           result=await serviceOrders.deliver(id,rev,owner,{...file,filename},note,testFile?'test':true);
         }catch(error){if(!journal||journal.ready())await reviewedFiles.discard(file).catch(()=>{});throw error;}
         if(order.delivery)void reviewedFiles.discard(order.delivery).catch(()=>{});
-        const noticeSent=appendJsonlRecord(MP_MESSAGES_FILE,{id:createRecordId('msg'),direction:'staff',content:testFile?'【内部测试】'+(order.productId==='cv_review'?'简历':'动机信')+'模拟文件已交付，点击查看。未经过人工核对，不可用于申请。':(order.testMode?'【内部测试】':'')+'【文书已交付】人工核对版已上传。点击下方订单即可下载文件和查看核对说明。正式递交前请确认事实和学校当期要求。',reviewOrderId:order.id,senderLabel:getMessageSenderLabel(session),user:{storageKey:order.owner},createdAt:new Date().toISOString()});
+        const noticeSent=appendJsonlRecord(MP_MESSAGES_FILE,{id:createRecordId('msg'),direction:'staff',content:testFile?'【内部测试】'+(order.productId==='cv_review'?'简历':'动机信')+'模拟核对流程已完成，测试文件已交付，点击查看。未经过人工核对，不可用于申请。':(order.testMode?'【内部测试】':'')+'【文书已交付】'+(order.productId==='cv_review'?'简历':'动机信')+'已完成人工核对，核对版 PDF 已上传。点击下方订单即可下载文件和查看核对说明。正式递交前请确认事实和学校当期要求。',reviewOrderId:order.id,senderLabel:getMessageSenderLabel(session),user:{storageKey:order.owner},createdAt:new Date().toISOString()});
         sendJson(res,200,{ok:true,noticeSent,order:serviceOrders.publicOrder(result)},{'Cache-Control':'no-store'});
         return;
       }
