@@ -6080,7 +6080,15 @@ const server = http.createServer(async (req, res) => {
         const compact=admin&&url.searchParams.get('compact')==='1';
         const records=serviceOrders.list(admin?undefined:owner).map(order=>{
           const visible=serviceOrders.publicOrder(order,{staff:admin});
-          if(!admin&&order.paymentId&&['PAID','REVIEWING','NEEDS_INFO','DELIVERED'].includes(order.status))visible.canDownloadDraft=Boolean(reviewSource(order)?.full||order.reviewDraft?.state==='READY');
+          if(!admin&&order.paymentId&&['PAID','REVIEWING','NEEDS_INFO','DELIVERED'].includes(order.status)){
+            const source=reviewSource(order);
+            visible.canDownloadDraft=Boolean(source&&(source.full||order.reviewDraft?.state==='READY'&&order.reviewDraft.text));
+            if(source){
+              const running=order.reviewDraft?.state==='GENERATING'&&Date.now()-order.reviewDraft.startedAt<1800000;
+              visible.draftStatus=visible.canDownloadDraft?'READY':running?'GENERATING':order.reviewDraft?.state==='FAILED'?'FAILED':'MISSING';
+              visible.canRetryDraft=Boolean(!visible.canDownloadDraft&&!running&&OFFLINE_DOCUMENT_TRANSLATION&&order.status!=='DELIVERED'&&order.termsVersion===serviceOrders.catalog().termsVersion);
+            }
+          }
           if(admin||order.status!=='DELIVERED')delete visible.recommendationResult;
           return compact ? {...visible,snapshot:undefined} : visible;
         });
@@ -6090,17 +6098,19 @@ const server = http.createServer(async (req, res) => {
       if(url.pathname.endsWith('/deliver')){
         const id=url.searchParams.get('id'),rev=Number(url.searchParams.get('revision'));
         const note=decodeURIComponent(String(req.headers['x-review-note']||''));
-        if(!note.trim()||note.trim().length>600||req.headers['x-review-marked']!=='yes'){sendJson(res,400,{error:'请填写审核说明并确认 PDF 内已标注人工核对。'});return;}
+        const testFile=req.headers['x-review-marked']==='test';
+        if(!note.trim()||note.trim().length>600||!testFile&&req.headers['x-review-marked']!=='yes'){sendJson(res,400,{error:'请填写审核说明并确认 PDF 内已标注人工核对。'});return;}
         if(Number(req.headers['content-length'])>MAX_REVIEW_PDF_BYTES){sendJson(res,413,{error:'PDF 不能超过 8 MB。'});return;}
         const order=serviceOrders.readyToDeliver(id,rev);
+        if(testFile&&!order.testMode){sendJson(res,403,{error:'正式订单禁止使用测试件。'});return;}
         const file=await reviewedFiles.store(await readBuffer(req,MAX_REVIEW_PDF_BYTES));
         let result;
         try{
-          const filename=order.productId==='cv_review'?'留德简历-人工核对版.pdf':'动机信-人工核对版.pdf';
-          result=await serviceOrders.deliver(id,rev,owner,{...file,filename},note,true);
+          const filename=(order.productId==='cv_review'?'留德简历':'动机信')+(testFile?'-仅供测试.pdf':'-人工核对版.pdf');
+          result=await serviceOrders.deliver(id,rev,owner,{...file,filename},note,testFile?'test':true);
         }catch(error){if(!journal||journal.ready())await reviewedFiles.discard(file).catch(()=>{});throw error;}
         if(order.delivery)void reviewedFiles.discard(order.delivery).catch(()=>{});
-        const noticeSent=appendJsonlRecord(MP_MESSAGES_FILE,{id:createRecordId('msg'),direction:'staff',content:(order.testMode?'【内部测试】':'')+'【文书已交付】人工核对版已上传。点击下方订单即可下载文件和查看核对说明。正式递交前请确认事实和学校当期要求。',reviewOrderId:order.id,senderLabel:getMessageSenderLabel(session),user:{storageKey:order.owner},createdAt:new Date().toISOString()});
+        const noticeSent=appendJsonlRecord(MP_MESSAGES_FILE,{id:createRecordId('msg'),direction:'staff',content:testFile?'【内部测试】'+(order.productId==='cv_review'?'简历':'动机信')+'模拟文件已交付，点击查看。未经过人工核对，不可用于申请。':(order.testMode?'【内部测试】':'')+'【文书已交付】人工核对版已上传。点击下方订单即可下载文件和查看核对说明。正式递交前请确认事实和学校当期要求。',reviewOrderId:order.id,senderLabel:getMessageSenderLabel(session),user:{storageKey:order.owner},createdAt:new Date().toISOString()});
         sendJson(res,200,{ok:true,noticeSent,order:serviceOrders.publicOrder(result)},{'Cache-Control':'no-store'});
         return;
       }
@@ -6122,6 +6132,15 @@ const server = http.createServer(async (req, res) => {
         sendJson(res,200,{ok:true});return;
       }
       if(url.pathname.endsWith('/draft')){
+        if(!admin){
+          const own=serviceOrders.owned(owner,body.id);
+          if(session.mode!=='user'||(own.testMode&&!canTestServiceCheckout(session))){
+            sendJson(res,403,{error:'当前账号不能重试该订单。'});return;
+          }
+          if(own.reviewDraft?.state==='FAILED'&&Date.now()-own.reviewDraft.finishedAt<60000){
+            sendJson(res,429,{error:'请等待一分钟后再试，无需重新付款。'});return;
+          }
+        }
         if(!OFFLINE_DOCUMENT_TRANSLATION){sendJson(res,503,{error:'后台未启用本地翻译。请先请学生补充已生成的初稿，或联系管理员。'});return;}
         const {source,jobId,owner:student}=await serviceOrders.startReviewDraft(body.id);
         offlineDraftQueue=offlineDraftQueue.then(async()=>{

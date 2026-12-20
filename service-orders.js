@@ -173,8 +173,9 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
   }
   function deliver(id,revision,staff,attachment,note,marked){
     const order=readyToDeliver(id,revision);
-    if(marked!==true||!String(note||'').trim()||String(note).trim().length>600)fail('请填写核对说明，并确认文件内已标注人工核对。');
-    order.delivery={...attachment,label:REVIEW_LABEL,checkedAt:new Date().toISOString(),staff,note:String(note).trim()};
+    const testFile=order.testMode===true&&marked==='test';
+    if((!testFile&&marked!==true)||!String(note||'').trim()||String(note).trim().length>600)fail('请填写核对说明，并确认文件内已标注人工核对。');
+    order.delivery={...attachment,label:testFile?'模拟交付 · 仅供测试，未人工核对':REVIEW_LABEL,checkedAt:new Date().toISOString(),staff,note:String(note).trim()};
     order.status='DELIVERED';order.revision++;order.updatedAt=order.delivery.checkedAt;
     save(all().map(item=>item.id===id?order:item));return order;
   }
@@ -221,7 +222,7 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
   function finishReviewDraft(id,jobId,draft){
     const rows=all(),order=rows.find(item=>item.id===id);
     if(order?.status==='TEST_CANCELED'||order?.reviewDraft?.jobId!==jobId)return;
-    order.reviewDraft=draft?{state:'READY',text:draft}:{state:'FAILED'};
+    order.reviewDraft=draft?{state:'READY',text:draft}:{state:'FAILED',finishedAt:Date.now()};
     save(rows);
   }
   function publicOrder(order,{staff=false}={}) {
