@@ -30,13 +30,14 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
   const all=()=>read(file);
   const save=records=>{if(!write(file,records))fail('订单保存失败，请稍后重试。',503);};
   const find=id=>all().find(o=>o.id===id);
-  function create(owner,body,{testMode=false,adminPenny=false}={}) {
+  function create(owner,body,{testMode=false,adminPenny=false,settlement=false}={}) {
     if(adminPenny){
-      const records=all(),existing=records.find(o=>o.owner===owner);
+      const productId=settlement?'admin_settlement':'admin_penny';
+      const records=all(),existing=records.find(o=>o.owner===owner&&o.productId===productId);
       if(existing)return existing;
       const now=new Date().toISOString();
-      const order={id:'penny_'+crypto.createHash('sha256').update(owner).digest('hex'),owner,
-        productId:'admin_penny',amountFen:1,title:'留德小栈管理员支付验证',status:'AWAITING_PAYMENT',
+      const order={id:(settlement?'settlement_':'penny_')+crypto.createHash('sha256').update(owner).digest('hex'),owner,
+        productId,amountFen:settlement?100:1,title:settlement?'留德小栈管理员结算验证':'留德小栈管理员支付验证',status:'AWAITING_PAYMENT',
         termsVersion:TERMS_VERSION,snapshot:{},createdAt:now,updatedAt:now,revision:1};
       save([...records,order]);return order;
     }

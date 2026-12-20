@@ -11,7 +11,7 @@ function createPenny({cos,payment,appid,ownerOf,env=process.env}){
   const wx=createWechatServices({orders,payment,appid,ownerOf,env,penny:true,durable:ledger.ready,onPaid:async()=>{}});
   const busy=new Set();
   const fail=()=>{throw Error('Invalid penny operation');};
-  async function run(session,role,body){
+  async function run(session,role,body,settlement=false){
     if(!allowed(session,role)||!ledger.ready())fail();
     const owner=ownerOf(session.openid);
     if(!owner||busy.has(owner))fail();
@@ -19,11 +19,13 @@ function createPenny({cos,payment,appid,ownerOf,env=process.env}){
     try{
       const {action,id,confirmed}=body;
       if(Object.keys(body).some(k=>!['action','id','confirmed'].includes(k)))fail();
-      let o=orders.list(owner)[0];
+      const find=()=>orders.list(owner).find(row=>row.productId===(settlement?'admin_settlement':'admin_penny'));
+      if(settlement&&!['pay','refresh','status'].includes(action))fail();
+      let o=find();
       if(id&&id!==o?.id)fail();
       if(action==='pay'){
         if(!wx.ready()||confirmed!==true)fail();
-        o=await orders.create(owner,{}, {adminPenny:true});
+        o=await orders.create(owner,{}, {adminPenny:true,settlement});
         const result=await wx.checkout(o,session.openid);
         if(result.payment)return {payment:result.payment,id:o.id,status:o.status};
       }else if(action==='refund'||action==='refresh'){
@@ -32,13 +34,13 @@ function createPenny({cos,payment,appid,ownerOf,env=process.env}){
           if(confirmed!==true||!['PAID','REFUND_REQUESTED'].includes(o.status))fail();
           if(o.status==='PAID')o=await orders.update(owner,id,{revision:o.revision,status:'REFUND_REQUESTED',note:'管理员确认原路退回一分'},true);
           await wx.refund(id,o.revision,true);
-        }else if(o.status==='REFUNDING')await wx.refund(id,o.revision,true);
+        }else if(!settlement&&o.status==='REFUNDING')await wx.refund(id,o.revision,true);
         else if(o.status==='AWAITING_PAYMENT'&&o.wxTradeNo)await wx.sync(o);
       }else if(action!=='status')fail();
-      o=orders.list(owner)[0];
+      o=find();
       return {id:o?.id,status:o?.status||'NEW',canPay:wx.ready(),trade:o?.wxTradeNo};
     }finally{busy.delete(owner);}
   }
-  return {run,init:ledger.init,ready:ledger.ready,settle:wx.settle};
+  return {run,canPay:wx.ready,init:ledger.init,ready:ledger.ready,settle:wx.settle};
 }
 module.exports={allowed,createPenny};

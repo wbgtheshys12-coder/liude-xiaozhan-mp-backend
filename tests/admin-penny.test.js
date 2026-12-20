@@ -9,7 +9,7 @@ test('one isolated real cent per verified admin, refund owned trade only',async(
     signedRequest:async(path,method,p)=>{
       calls++;
       if(path.endsWith('/jsapi')){
-        assert.equal(p.amount.total,1);
+        assert.equal(p.amount.total,p.attach==='admin_settlement'?100:1);
         assert.match(p.out_trade_no,/^LDWXZ/);
         tx={...p,trade_type:'JSAPI',trade_state:'SUCCESS',transaction_id:'wx1'};
         return {prepay_id:'fixture'};
@@ -43,4 +43,27 @@ test('one isolated real cent per verified admin, refund owned trade only',async(
   await api.settle(tx);
   await assert.rejects(run(back));await assert.rejects(run(pay));
   assert.equal(calls,3);
+  const old=await run({action:'status'});
+  const yuan=body=>api.run(user,role,body,true);
+  await assert.rejects(api.run(user,{},pay,true));
+  await assert.rejects(api.run(user,{isTeacher:true},pay,true));
+  await assert.rejects(yuan({...pay,amountFen:1}));
+  await assert.rejects(yuan({action:'pay'}));
+  await assert.rejects(yuan({...pay,id}));
+  assert.equal((await yuan({action:'status'})).status,'NEW');
+  const next=await yuan(pay);
+  assert.notEqual(next.id,id);
+  assert.equal(tx.attach,'admin_settlement');
+  assert.equal(tx.amount.total,100);
+  assert.notEqual(tx.out_trade_no,old.trade);
+  tx.transaction_id='wx2';
+  await assert.rejects(api.settle({...tx,amount:{total:1,currency:'CNY'}}));
+  await api.settle(tx);
+  api=make();await api.init();
+  assert.equal((await yuan({action:'refresh',id:next.id})).status,'PAID');
+  await assert.rejects(yuan(pay));
+  await assert.rejects(yuan({...back,id:next.id}));
+  await assert.rejects(run({...back,id:next.id}));
+  assert.deepEqual(await run({action:'status'}),old);
+  assert.equal(calls,4);
 });

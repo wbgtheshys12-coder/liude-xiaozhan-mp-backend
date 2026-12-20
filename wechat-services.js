@@ -6,7 +6,8 @@ const fail=(message,statusCode=409)=>{throw Object.assign(new Error(message),{st
 const number=id=>'LDWX'+crypto.createHash('sha256').update(id).digest('hex').slice(0,28);
 function createWechatServices({orders,payment,appid,ownerOf,onPaid,durable,env=process.env,penny=false}){
   const trade=id=>penny?'LDWXZ'+number(id).slice(5):number(id);
-  const validPenny=o=>o.productId==='admin_penny'&&o.amountFen===1&&o.id.startsWith('penny_');
+  const validPenny=o=>o.productId==='admin_penny'&&o.amountFen===1&&o.id.startsWith('penny_') ||
+    o.productId==='admin_settlement'&&o.amountFen===100&&o.id.startsWith('settlement_');
   const busy=new Set();
   const config=()=>payment.getConfiguration();
   const selected=()=>env.MP_SERVICE_PAYMENT_PROVIDER==='wechat';

@@ -5986,14 +5986,14 @@ const server = http.createServer(async (req, res) => {
     sendJson(res,503,{error:'订单数据迁移中，请稍后刷新。'});return;
   }
   if(!journal&&!freezeOrders&&await alipayWeb.route(req,res,url))return;
-  if(url.pathname==='/api/mp/payment/admin-penny'){
+  if(url.pathname==='/api/mp/payment/admin-penny'||url.pathname==='/api/mp/payment/admin-settlement'){
     const session=requireSession(req,res);if(!session)return;
     const role=getSessionRoles(session),headers={'Cache-Control':'private, no-store'};
     if(req.method!=='POST'||!pennyApi.allowed(session,role)||MP_ALLOW_DEV_LOGIN||!penny?.ready()){
       sendJson(res,403,{error:'未开放此操作。'},headers);return;
     }
     try{
-      const result=await penny.run(session,role,JSON.parse(await readBody(req)));
+      const result=await penny.run(session,role,JSON.parse(await readBody(req)),url.pathname==='/api/mp/payment/admin-settlement');
       sendJson(res,200,{ok:true,...result},headers);
     }catch{sendJson(res,409,{error:'操作未确认，请刷新核对微信账单，不要重复支付。'},headers);}
     return;
@@ -6259,6 +6259,7 @@ const server = http.createServer(async (req, res) => {
       cosOrderJournal:journal?(journal.ready()?'ready':'unavailable'):'disabled',
       orderMigration,
       adminPennyStorage:Boolean(penny?.ready()&&!MP_ALLOW_DEV_LOGIN),
+      adminSettlementReady:Boolean(penny?.canPay()&&!MP_ALLOW_DEV_LOGIN),
       wechatServiceCheckoutReady:wxServices.ready(),
       deployCommit: String(process.env.RENDER_GIT_COMMIT || "").slice(0, 40),
       aboutPosterAvailable: fs.existsSync(path.join(__dirname, "assets", "about-us-20260830.jpg")),
