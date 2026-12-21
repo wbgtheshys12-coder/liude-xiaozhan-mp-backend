@@ -503,13 +503,14 @@ function getBearerToken(req) {
 }
 
 function createSession(session) {
-  registerCourseStudent(session);
+  if (!session.studentPreview) registerCourseStudent(session);
   const now = Math.floor(Date.now() / 1000);
   const payload = {
     version: 1,
     mode: String(session.mode || "user"),
     openid: String(session.openid || ""),
     unionid: String(session.unionid || ""),
+    studentPreview: session.studentPreview === true,
     issuedAt: now,
     expiresAt: now + MP_SESSION_TTL_SECONDS,
   };
@@ -551,6 +552,7 @@ function decodeSessionToken(token) {
     }
     return {
       mode: payload.mode,
+      studentPreview: payload.studentPreview === true,
       openid: String(payload.openid),
       unionid: String(payload.unionid || ""),
       entitlements:
@@ -942,8 +944,19 @@ async function handleUserLogin(req, res) {
       return;
     }
 
+    // Only the verified WeChat identity can opt into its own isolated student account.
+    const studentPreview = body.studentPreview === true;
+    if (studentPreview) {
+      const actual = getSessionRoles({openid:login.openid});
+      if (login.source !== 'wechat' || !(actual.isOwner || actual.isPlatformAdmin)) {
+        return sendJson(res,403,{error:'仅平台管理员可切换学生视角。'});
+      }
+      login.openid = 'student-preview-' + crypto.createHash('sha256').update(login.openid).digest('hex');
+      login.unionid = '';
+    }
     const entitlements = getUserEntitlements(login.openid);
     const loginSession = {
+      studentPreview,
       mode: "user",
       openid: login.openid,
       unionid: login.unionid,
@@ -955,6 +968,7 @@ async function handleUserLogin(req, res) {
     const profile = sanitizeProfile(getUserProfile(loginSession) || {});
     sendJson(res, 200, {
       token,
+      studentPreview,
       mode: "user",
       user: {
         openid: maskOpenid(login.openid),
@@ -5979,6 +5993,11 @@ const releaseRoutes = createReleaseRoutes({ sendJson, readBody, requireSession, 
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
+  if (req.method !== 'GET' && url.pathname.startsWith('/api/mp/') &&
+      !/^\/api\/mp\/(?:user\/login|profile|usage|recommend|transcript-preview|material-draft|material\/(?:upload|delete)|document\/(?:pdf|word))$/.test(url.pathname)
+      && getSession(req)?.studentPreview) {
+    return sendJson(res,403,{error:'学生视角不提交真实订单、预约或消息，请返回管理员视角。'});
+  }
   if(journal&&!journal.ready()&&/service-orders|student-dossier|payment|recommend|services\/catalog/.test(url.pathname)){
     sendJson(res,503,{error:'订单存储未就绪，请稍后刷新，勿重复支付。'});return;
   }
@@ -6260,6 +6279,7 @@ const server = http.createServer(async (req, res) => {
       orderMigration,
       adminPennyStorage:Boolean(penny?.ready()&&!MP_ALLOW_DEV_LOGIN),
       adminSettlementReady:Boolean(penny?.canPay()&&!MP_ALLOW_DEV_LOGIN),
+      studentPreviewSupported:true,
       wechatServiceCheckoutReady:wxServices.ready(),
       deployCommit: String(process.env.RENDER_GIT_COMMIT || "").slice(0, 40),
       aboutPosterAvailable: fs.existsSync(path.join(__dirname, "assets", "about-us-20260830.jpg")),

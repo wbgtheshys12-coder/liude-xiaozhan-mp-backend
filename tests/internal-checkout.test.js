@@ -17,6 +17,23 @@ async function call(route,token,body){
   return {status:response.status,body:await response.json()};
 }
 const login=async code=>(await call('/api/mp/user/login',null,{code})).body.token;
+test('student preview isolates each administrator and cannot transact',async()=>{
+  const preview=code=>call('/api/mp/user/login',null,{code,studentPreview:true});
+  for(const code of ['teacher','student'])assert.equal((await preview(code)).status,403);
+  const a=(await preview('admin')).body;
+  assert.equal(a.studentPreview,true);
+  assert.ok(a.token && a.user.storageKey);
+  assert.equal(a.isAdmin,false);
+  assert.equal(a.user.storageKey,(await preview('admin')).body.user.storageKey);
+  assert.notEqual(a.user.storageKey,(await preview('owner')).body.user.storageKey);
+  const normal=(await call('/api/mp/user/login',null,{code:'admin'})).body;
+  assert.notEqual(normal.user.storageKey,a.user.storageKey);
+  assert.equal(normal.isPlatformAdmin,true);
+  assert.equal((await call('/api/mp/services/catalog',a.token)).body.internalTestCheckout,false);
+  assert.equal((await call('/api/mp/admin/service-orders',a.token)).status,403);
+  for(const path of ['payment/admin-settlement','payment/admin-penny','service-orders','service-orders/simulate-payment','booking','booking-request','posts/submit','messages'])
+    assert.equal((await call('/api/mp/'+path,a.token,{})).status,403);
+});
 const orderPath='/api/mp/service-orders',simulate=orderPath+'/simulate-payment',catalog='/api/mp/services/catalog';
 test('only verified staff mini-program accounts can simulate their own order; no gateway link or trade is created',async()=>{
   const [owner,admin,teacher,student]=await Promise.all(['owner','admin','teacher','student'].map(login));
