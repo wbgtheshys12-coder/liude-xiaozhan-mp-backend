@@ -71,6 +71,10 @@ test('student preview and ordinary student: free recommendations and limited bil
     const fields={major:'Mechanical engineering',targetField:'Mechanical engineering'};
     const free=await call('recommend',{...fields,recommendationCount:2});
     assert.equal(free.recommendations.length,2);
+    for (const recommendationCount of [undefined,3,6]) {
+      const legacy=await call('recommend',{...fields,recommendationCount});
+      assert.equal(legacy.recommendations.length,2);
+    }
     await call('recommend',{...fields,recommendationCount:10},402);
     for(const toolKey of ['motivation','cv'])for(const language of ['en','de']){
       const form={latinName:'Private Tester',email:'privatefixture@example.invalid',schoolMajor:'Example University',targetProgram:'Mechanical Engineering',careerPlan:'I plan to design motors.',education:'2021-09 – present | Beispiel Hochschule',skills:'ConfidentialCAD'};

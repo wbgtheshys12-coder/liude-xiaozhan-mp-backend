@@ -466,7 +466,7 @@ test("user, booking, transcript, recommendation, course, upload, Word and PDF fl
     body: { targetField: "机械工程" },
   });
   assert.equal(recommendation.response.status, 200);
-  assert.equal(recommendation.payload.recommendations.length, 6);
+  assert.equal(recommendation.payload.recommendations.length, 2);
   recommendation.payload.recommendations.forEach((item) => {
     assert.ok(item.university);
     assert.ok(item.program);
@@ -478,7 +478,7 @@ test("user, booking, transcript, recommendation, course, upload, Word and PDF fl
     body: { major: "计算机科学", recommendationCount: 6 },
   });
   assert.equal(majorOnlyRecommendation.response.status, 200);
-  assert.equal(majorOnlyRecommendation.payload.recommendations.length, 6);
+  assert.equal(majorOnlyRecommendation.payload.recommendations.length, 2);
   assert.match(
     majorOnlyRecommendation.payload.recommendations.slice(0, 3).map((item) => item.program).join(" "),
     /Computer|Informatik|Data|Software/i
@@ -775,7 +775,9 @@ test("user, booking, transcript, recommendation, course, upload, Word and PDF fl
   assert.ok(matchingViewport.width > matchingViewport.height);
   const matchingPageText = await matchingFirstPage.getTextContent();
   const matchingPageString = matchingPageText.items.map((item) => item.str || "").join(" ");
-  assert.match(matchingPageString, /Technical Unive\s*rsity/);
+  for (const {university} of recommendation.payload.recommendations) {
+    assert.ok(matchingPageString.replace(/\s/g,"").includes(university.replace(/\s/g,"")), university);
+  }
   assert.match(matchingPageString, /规则匹配/);
   assert.doesNotMatch(matchingPageString, /https?:\/\//i);
   assert.doesNotMatch(matchingPageString, /#{2,}/);

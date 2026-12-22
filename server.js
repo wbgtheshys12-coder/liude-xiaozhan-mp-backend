@@ -49,7 +49,7 @@ const MP_OPEN_LOGIN = process.env.MP_OPEN_LOGIN === "true";
 const MP_LOG_DENIED_OPENID = process.env.MP_LOG_DENIED_OPENID === "true";
 const MP_LOG_LOGIN_OPENID = process.env.MP_LOG_LOGIN_OPENID === "true";
 // Always support the new free tier, even when the host has a legacy allowlist.
-const MP_FREE_RECOMMENDATION_COUNTS = [...new Set([2, ...parseIntegerList(process.env.MP_FREE_RECOMMENDATION_COUNTS || "1,3,6").filter(count=>[1,3,6].includes(count))])].sort((a,b)=>a-b);
+const MP_FREE_RECOMMENDATION_COUNTS = [1, 2];
 const MP_BOOKING_NOTIFY_ENABLED = process.env.MP_BOOKING_NOTIFY_ENABLED === "true";
 const MP_BOOKING_TEMPLATE_ID = process.env.MP_BOOKING_TEMPLATE_ID || "";
 const MP_BOOKING_TEMPLATE_FIELDS = parseJsonEnv("MP_BOOKING_TEMPLATE_FIELDS_JSON", {});
@@ -3794,6 +3794,12 @@ async function handleRecommend(req, res) {
         (body?.recommendationCount !== undefined && ![1,2,3,6,10].includes(Number(body.recommendationCount)))) {
       sendJson(res, 400, {error:"推荐数量无效，请重新选择。"}); return;
     }
+    // Older clients request three or six results, or omit the count entirely.
+    // Keep them usable without granting extra results while checkout is disabled.
+    if (session.mode === "user" && !getEffectiveEntitlements(session).recommendationCount &&
+        (body.recommendationCount === undefined || [3,6].includes(Number(body.recommendationCount)))) {
+      body.recommendationCount = 2;
+    }
     const candidate=Number(body.recommendationCount)===10?(testRecommendationOrder(session)||paidRecommendation(session)):null;
     if(wxServices.ready()&&!candidate&&Number(body.recommendationCount||6)>2&&!getEffectiveEntitlements(session).recommendationCount){sendJson(res,402,{error:'免费推荐为 2 所，请选择 2 所或查看已有订单。'});return;}
     if(candidate&&testRecommendationInFlight.has(candidate.id)){sendJson(res,409,{error:'推荐正在生成，请稍后查看。'});return;}
@@ -3808,7 +3814,7 @@ async function handleRecommend(req, res) {
     }
 
     const payload = await localEngine.createRecommendation(body);
-    if(wxServices.ready()&&Array.isArray(payload.recommendations))payload.recommendations=payload.recommendations.slice(0,Number(body.recommendationCount||2));
+    if(Array.isArray(payload.recommendations))payload.recommendations=payload.recommendations.slice(0,Number(body.recommendationCount||6));
     if(testOrder){
       if(!(payload.recommendations?.length>2&&payload.recommendations.length<=10)){sendJson(res,200,{...payload,notice:'未获得更多匹配项，本次权益已保留。'});return;}
       if(testOrder.testMode)await serviceOrders.useTestRecommendation(getSessionStorageKey(session),testOrder.id,payload.recommendations);
