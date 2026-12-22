@@ -52,6 +52,47 @@ offline.createOfflineTranslator=()=>factory({spawnImpl(){
 }});
 const server=require('../server');
 test.after(async()=>{await new Promise(r=>server.close(r));global.fetch=http;fs.rmSync(dir,{recursive:true,force:true});});
+test('student preview and ordinary student: free recommendations and limited bilingual exports',async()=>{
+  if(!server.listening)await new Promise(r=>server.once('listening',r));
+  const root='http://127.0.0.1:'+server.address().port+'/api/mp/';
+  for(const studentPreview of [true,false]){
+    let token='';
+    async function call(route,body,status=200){
+      const response=await http(root+route,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:body&&JSON.stringify(body)});
+      assert.equal(response.status,status,route+' returned '+response.status);
+      return response.json();
+    }
+    const session=await call('user/login',{code:studentPreview?'staff':'ordinary-fixture',studentPreview});
+    token=session.token;
+    assert.equal(Boolean(session.studentPreview),studentPreview);
+    const catalog=await call('services/catalog');
+    assert.equal(catalog.internalTestCheckout,false);
+    assert.equal(catalog.enabled,false);
+    const fields={major:'Mechanical engineering',targetField:'Mechanical engineering'};
+    const free=await call('recommend',{...fields,recommendationCount:2});
+    assert.equal(free.recommendations.length,2);
+    await call('recommend',{...fields,recommendationCount:10},402);
+    for(const toolKey of ['motivation','cv'])for(const language of ['en','de']){
+      const form={latinName:'Private Tester',email:'privatefixture@example.invalid',schoolMajor:'Example University',targetProgram:'Mechanical Engineering',careerPlan:'I plan to design motors.',education:'2021-09 – present | Beispiel Hochschule',skills:'ConfidentialCAD'};
+      const body={toolKey,language,form,translationProvider:'offline',documentTranslationConsent:true};
+      const {jobId}=await call('material-draft',body,202);
+      const {result}=await call('document-draft-jobs/'+jobId);
+      assert.equal(result.preview,true);
+      const visible=[result.draft];
+      for(const format of ['word','pdf']){
+        const file=await call('document/'+format,{...body,preview:false,fullAccess:true});
+        assert.equal(file.preview,true);
+        const bytes=Buffer.from(file.contentBase64,'base64');
+        visible.push(format==='word'?wordXml(bytes):await pdfText(bytes));
+      }
+      for(const content of visible){
+        assert.match(content,toolKey==='cv'?/Beispiel/:/Example/);
+        assert.doesNotMatch(content,/Private Tester|privatefixture|ConfidentialCAD/);
+      }
+    }
+    assert.deepEqual((await call('service-orders')).records,[]);
+  }
+});
 test('simulated buyer: recommendations, both Word drafts, dossier, contact, marked delivery and private downloads',async()=>{
   if(!server.listening)await new Promise(r=>server.once('listening',r));
   const root='http://127.0.0.1:'+server.address().port+'/api/mp/';

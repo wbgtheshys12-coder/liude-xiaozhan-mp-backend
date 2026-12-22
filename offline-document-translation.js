@@ -84,6 +84,10 @@ function createOfflineTranslator({env=process.env, spawnImpl=spawn}={}) {
         child.stdin.end(JSON.stringify({language:body.language,fields:source}));
       });
       if (body.toolKey === 'cv' && source.birthInfo) translated.birthInfo = source.birthInfo;
+      for (const key of Object.keys(source)) {
+        if (typeof translated[key]==='string' && translated[key].trim())
+          translated[key]=refineTranslation(key,source[key],translated[key],body.language);
+      }
       for(const key of Object.keys(source)) if(typeof translated[key]!=='string'||!translated[key].trim()||/[\u3400-\u9fff]/.test(translated[key])) throw fail('译文不完整，请老师核对。');
       if (body.toolKey === 'cv') {
         const place = source.birthInfo && !/[\u3400-\u9fff]/.test(source.birthInfo) ? source.birthInfo : translated.birthInfo;
@@ -99,4 +103,27 @@ function createOfflineTranslator({env=process.env, spawnImpl=spawn}={}) {
   }
   return {generate};
 }
+// Limit terminology corrections to fields whose source supports the change.
+function refineTranslation(field, source, text, language) {
+  const de = language === 'de';
+  if (field==='citizenship' && /^(中国|中国籍|Chinese|China)$/i.test(source)) return de?'chinesisch':'Chinese';
+  if (field==='schoolMajor') {
+    const row=source.match(/^([^,\n]+),\s*Mechanical Engineering,\s*(\d{4})-(0[1-9]|1[0-2])\s*[–-]\s*present,\s*(\d+(?:\.\d+)?)\/100$/i);
+    if(row && !/[\u3400-\u9fff]/.test(row[1])) {
+      const [,school,year,month,grade]=row;
+      return de ? `Seit ${month}/${year} studiere ich Maschinenbau an der ${school}. Mein bisheriger Notendurchschnitt beträgt ${grade.replace('.',',')} von 100 Punkten.`
+        : `I have been studying mechanical engineering at ${school} since ${month}/${year}, with an average grade of ${grade}/100.`;
+    }
+  }
+  if (/机械臂|机器人手臂/.test(source) && !/我的手臂|我的胳膊/.test(source)) {
+    text=text.replace(/\bmy arm\b/gi,'a robotic arm').replace(/\bmechanical arm\b/gi,'robotic arm')
+      .replace(/\b(?:meinen Arm|einen mechanischen Arm)\b/g,'einen Roboterarm');
+  }
+  if (/控制理论/.test(source)) text=text.replace(/\b(?:the control|autocontrol) theory\b/gi,'control theory').replace(/(?:Autokontroll|Steuerungs)theorie/g,'Regelungstechnik');
+  if (/课堂/.test(source)) text=text.replace('the theory of the classroom','what I learned in class').replace('die Theorie des Klassenzimmers','das im Unterricht Gelernte');
+  if (/研发/.test(source)) text=text.replace('do the research and development of','work on research and development for')
+    .replace(/die Forschung und Entwicklung von ([^.!?]+) machen/g,'an der Erforschung und Entwicklung von $1 mitarbeiten');
+  return text;
+}
+
 module.exports={createOfflineTranslator,selectMotivationSource};
