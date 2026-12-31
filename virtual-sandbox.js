@@ -32,9 +32,10 @@ function sandbox({env=process.env,exchange,token,post=fetch}) {
     if(input.action!=='query'||!/^SB[a-f0-9]{30}$/.test(id)||orderId(id.slice(2,14))!==id)throw Error('order');
     const path='/xpay/query_order';
     const body=JSON.stringify({openid,env:1,order_id:id});
-    const params=new URLSearchParams({access_token:await token(),pay_sig:mac(key,path+'&'+body)});
+    const signal=AbortSignal.timeout(14000);
+    const params=new URLSearchParams({access_token:await token(signal),pay_sig:mac(key,path+'&'+body)});
     const response=await post('https://api.weixin.qq.com'+path+'?'+params,{
-      method:'POST',headers:{'Content-Type':'application/json'},body,signal:AbortSignal.timeout(10000)});
+      method:'POST',headers:{'Content-Type':'application/json'},body,signal});
     if(!response.ok)throw Error('network');
     const {errcode,order}=await response.json();
     if(errcode!==0||!order)return {verified:false,errcode:Number(errcode)||-1};

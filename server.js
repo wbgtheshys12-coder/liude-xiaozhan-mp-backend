@@ -887,7 +887,7 @@ async function codeToOpenid(code,forSandbox=false) {
   url.searchParams.set("js_code", code);
   url.searchParams.set("grant_type", "authorization_code");
 
-  const { payload } = await requestJson(url.toString());
+  const { payload } = await requestJson(url.toString(),forSandbox?{signal:AbortSignal.timeout(8000)}:{});
   if (!payload.openid) {
     throw new Error(payload.errmsg || "微信登录未返回 openid。");
   }
@@ -2022,7 +2022,7 @@ function getBookingTemplateDiagnostics() {
   };
 }
 
-async function getWechatAccessToken() {
+async function getWechatAccessToken(signal) {
   if (wechatAccessToken.value && Date.now() < wechatAccessToken.expiresAt) {
     return wechatAccessToken.value;
   }
@@ -2032,7 +2032,7 @@ async function getWechatAccessToken() {
   url.searchParams.set("appid", WECHAT_APPID);
   url.searchParams.set("secret", WECHAT_SECRET);
 
-  const { payload } = await requestJson(url.toString());
+  const { payload } = await requestJson(url.toString(),signal instanceof AbortSignal?{signal}:{});
   if (!payload.access_token) {
     throw new Error(payload.errmsg || "微信 access_token 获取失败");
   }
