@@ -6038,8 +6038,10 @@ const server = http.createServer(async (req, res) => {
       sendJson(res,403,{error:'沙箱未开放'},headers);return;
     }
     try{
-      const result=await virtualSandbox.run(session,getSessionRoles(session),JSON.parse(await readBody(req)));
-      sendJson(res,200,{ok:true,...result},headers);
+      const input=JSON.parse(await readBody(req));
+      const started=Date.now();
+      const result=await virtualSandbox.run(session,getSessionRoles(session),input);
+      sendJson(res,200,{ok:true,...result,processingMs:Date.now()-started},headers);
     }catch{sendJson(res,409,{error:'沙箱请求未确认，请核对配置或重新查单'},headers);}
     return;
   }
