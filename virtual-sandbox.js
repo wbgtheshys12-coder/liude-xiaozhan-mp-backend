@@ -30,19 +30,23 @@ function sandbox({env=process.env,exchange,token,post=fetch}) {
     }
     const id=input.outTradeNo;
     if(input.action!=='query'||!/^SB[a-f0-9]{30}$/.test(id)||orderId(id.slice(2,14))!==id)throw Error('order');
-    const path='/xpay/query_order';
-    const body=JSON.stringify({openid,env:1,order_id:id});
-    const signal=AbortSignal.timeout(14000);
-    const params=new URLSearchParams({access_token:await token(signal),pay_sig:mac(key,path+'&'+body)});
-    const response=await post('https://api.weixin.qq.com'+path+'?'+params,{
-      method:'POST',headers:{'Content-Type':'application/json'},body,signal});
-    if(!response.ok)throw Error('network');
-    const {errcode,order}=await response.json();
+    const {errcode,order}=await request('query_order',{openid,order_id:id});
     if(errcode!==0||!order)return {verified:false,errcode:Number(errcode)||-1};
     if(order.order_id!==id || (order.openid && order.openid!==openid) ||
        (order.env!=null && order.env!==1) || (order.product_id && order.product_id!==productId))throw Error('mismatch');
     return {status:order.status,verified:[2,3,4].includes(order.status)&&Number(order.paid_fee)===goodsPrice};
   }
-  return {ready,allowed,run};
+  async function request(method,data){
+    if(!ready()||!['query_order','refund_order','notify_provide_goods'].includes(method))throw Error('disabled');
+    const path='/xpay/'+method;
+    const body=JSON.stringify({...data,env:1});
+    const signal=AbortSignal.timeout(14000);
+    const params=new URLSearchParams({access_token:await token(signal),pay_sig:mac(key,path+'&'+body)});
+    const response=await post('https://api.weixin.qq.com'+path+'?'+params,{
+      method:'POST',headers:{'Content-Type':'application/json'},body,signal});
+    if(!response.ok)throw Error('network');
+    return response.json();
+  }
+  return {ready,allowed,run,request};
 }
 module.exports={sandbox};

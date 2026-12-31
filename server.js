@@ -199,7 +199,7 @@ function paidRecommendation(session){
 }
 const testReviewReminders=createReviewReminders({orders:serviceOrders,testMode:true});
 const refundEnv={...process.env,MP_AFTER_SALES_WEBHOOK_URL:afterSalesTarget()};
-const refunds=require('./refunds').createRefunds({orders:serviceOrders,wx:wxServices,cos:cosStorage,env:refundEnv});
+const refunds=require('./refunds').createRefunds({orders:serviceOrders,wx:wxServices,virtualRefund:o=>xpayOrders.refund(o),cos:cosStorage,env:refundEnv});
 const testRecommendationInFlight=new Set();
 const reviewedFiles=createReviewedFiles({directory:path.join(MP_DATA_DIR,'reviewed-files'),persistent:externalPersistentDataDirConfigured,cos:cosStorage});
 
@@ -864,6 +864,7 @@ async function requestJson(url, options = {}) {
 const virtualSandbox=require('./virtual-sandbox').sandbox({
   exchange:code=>codeToOpenid(code,true),token:getWechatAccessToken
 });
+const xpayOrders=require('./virtual-orders').virtualOrders({orders:serviceOrders,api:virtualSandbox,ownerOf:createUserStorageKey,onPaid:queuePaidDraft});
 function sandboxAllowed(session){
   return !MP_ALLOW_DEV_LOGIN && WECHAT_APPID==='wxd03d251346000689' &&
     canTestServiceCheckout(session) && virtualSandbox.allowed(session,getSessionRoles(session));
@@ -6040,7 +6041,7 @@ const server = http.createServer(async (req, res) => {
     try{
       const input=JSON.parse(await readBody(req));
       const started=Date.now();
-      const result=await virtualSandbox.run(session,getSessionRoles(session),input);
+      const result=await xpayOrders.run(session,getSessionRoles(session),input);
       sendJson(res,200,{ok:true,...result,processingMs:Date.now()-started},headers);
     }catch{sendJson(res,409,{error:'沙箱请求未确认，请核对配置或重新查单'},headers);}
     return;
@@ -6726,6 +6727,7 @@ initializeCosPersistence()
     server.listen(PORT, () => {
       const reminderTimer=setInterval(()=>{
         if(freezeOrders||journal&&!journal.ready())return;
+        if(!MP_ALLOW_DEV_LOGIN&&process.env.MP_INTERNAL_TEST_CHECKOUT!=='false')void xpayOrders.tick().catch(()=>console.warn('Sandbox reconciliation deferred'));
         for(const worker of [reviewReminders,testReviewReminders])void worker.tick().catch(()=>console.warn("Review reminder state could not be updated"));
         void refunds.tick().catch(()=>console.warn('Refund processing deferred'));
       },5000);

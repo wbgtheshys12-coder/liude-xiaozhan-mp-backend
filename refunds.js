@@ -4,8 +4,8 @@ const wecom=require('./wecom-delivery');
 const fail=(message,statusCode=409)=>{throw Object.assign(Error(message),{statusCode});};
 const active=['PAID','REVIEWING','NEEDS_INFO','DELIVERED'];
 function eligible(o){
-  return active.includes(o.status)&&!o.refundCase?.approvedFen&&
-    (o.testMode?o.paymentId==='internal-test:'+o.id:o.checkoutProvider==='wechat'&&o.paymentId?.startsWith('wx:'));
+  return !o.appleIap&&active.includes(o.status)&&!o.refundCase?.approvedFen&&
+    (o.testMode?(o.xpay?o.paymentId?.startsWith('xpay-test:'):o.paymentId==='internal-test:'+o.id):o.checkoutProvider==='wechat'&&o.paymentId?.startsWith('wx:'));
 }
 function summary(o,staff){
   const r=o.refundCase;
@@ -13,7 +13,7 @@ function summary(o,staff){
   return {state:r.state,reason:r.reason,requestedAt:r.requestedAt,reply:r.reply,approvedFen:r.approvedFen,
     hasProof:!!r.proof,decidedAt:r.decidedAt,...(staff?{notice:r.notice,checkRequired:!!r.checkRequired}:{} )};
 }
-function createRefunds({orders,wx,cos,env=process.env,send=wecom.deliver,now=Date.now}){
+function createRefunds({orders,wx,virtualRefund,cos,env=process.env,send=wecom.deliver,now=Date.now}){
   const busy=new Set();
   const targets=test=>{
     const live=env.MP_REFUND_WEBHOOK_URL||env.MP_AFTER_SALES_WEBHOOK_URL||env.MP_CUSTOMER_MESSAGE_WEBHOOK_URL;
@@ -78,6 +78,7 @@ function createRefunds({orders,wx,cos,env=process.env,send=wecom.deliver,now=Dat
     });
   }
   async function execute(o){
+    if(o.xpay&&o.testMode&&o.status==='REFUNDING')return virtualRefund(o);
     if(o.testMode||!enabled()||!['SUBMITTING','PROCESSING'].includes(o.refundCase?.state))fail('正式退款尚未授权或已处理。',403);
     try{return await wx.refund(o.id,o.revision,true);}
     catch{
@@ -104,6 +105,7 @@ function createRefunds({orders,wx,cos,env=process.env,send=wecom.deliver,now=Dat
       if(action==='sync')return execute(o);
       if(!['approve','reject'].includes(action)||!reply||reply.length>500)fail('请填写处理说明（1–500 字）。',400);
       const approve=action==='approve';
+      if(approve&&o.xpay&&amountFen!==o.amountFen)fail('微信沙箱仅支持整单退款。',400);
       if(approve&&!o.testMode&&!enabled())fail('正式退款尚未授权。',403);
       if(approve&&(!Number.isSafeInteger(amountFen)||amountFen<1||amountFen>o.amountFen))fail('退款金额不正确。',400);
       const saved=await orders.change(id,row=>{
@@ -112,7 +114,7 @@ function createRefunds({orders,wx,cos,env=process.env,send=wecom.deliver,now=Dat
         Object.assign(r,{reply,actor,decidedAt:new Date(now()).toISOString()});
         if(!approve){r.state='REJECTED';row.status=r.previous;return;}
         r.approvedFen=amountFen;
-        if(row.testMode){
+        if(row.testMode&&!row.xpay){
           r.state='SUCCESS';
           row.status=amountFen===row.amountFen?'REFUNDED':r.previous;
         }else{
@@ -121,7 +123,7 @@ function createRefunds({orders,wx,cos,env=process.env,send=wecom.deliver,now=Dat
           row.status='REFUNDING';
         }
       });
-      return approve&&!saved.testMode?execute(saved):saved;
+      return approve&&(!saved.testMode||saved.xpay)?execute(saved):saved;
     });
   }
   async function tick(){

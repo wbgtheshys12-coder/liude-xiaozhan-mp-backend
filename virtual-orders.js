@@ -1,0 +1,111 @@
+'use strict';
+const {PLANS,reviewSource}=require('./service-orders');
+function virtualOrders({orders,api,ownerOf,onPaid,now=Date.now}){
+  const busy=new Map(),next=new Map();
+  function check(o,openid){
+    if(!o?.testMode||o.owner!==ownerOf(openid)||o.xpay?.openid!==openid||
+       !/^SB[a-f0-9]{30}$/.test(o.xpay.trade)||
+       !PLANS.some(p=>p.id===o.productId&&p.amountFen===o.amountFen))throw Error('binding');
+  }
+  async function run(session,role,input){
+    if(!api.allowed(session,role))throw Error('disabled');
+    if(input.action==='create'){
+      const owner=ownerOf(session.openid);
+      const o=orders.owned(owner,input.serviceId);
+      if(!o.testMode||o.xpay||o.productId!==input.productId||o.status!=='AWAITING_PAYMENT')throw Error('order');
+      const source=reviewSource(o);
+      if(o.productId!=='recommendation_10'&&(!source||!String(source.form.latinName||source.form.name||'').trim()||
+        !String(source.tool==='cv'?source.form.education||'':source.form.targetProgram||'').trim()))throw Error('profile');
+      const result=await api.run(session,role,input);
+      await orders.change(o.id,row=>{
+        if(row.revision!==o.revision||row.xpay||row.status!=='AWAITING_PAYMENT'||row.paymentId)throw Error('changed');
+        row.xpay={trade:result.outTradeNo,openid:session.openid,started:now()};
+        row.checkoutProvider='xpay-sandbox';
+      });
+      return result;
+    }
+    const o=orders.list(ownerOf(session.openid)).find(r=>r.xpay&&r.xpay.trade===input.outTradeNo);
+    if(!o)return api.run(session,role,input);
+    if(input.action!=='query'||input.productId!==o.productId)throw Error('order');
+    check(o,session.openid);
+    return {...await sync(o.id),linked:true};
+  }
+  async function reconcile(id){
+    let o=orders.find(id);
+    check(o,o.xpay.openid);
+    const {openid,trade}=o.xpay;
+    const result=await api.request('query_order',{openid,order_id:trade});
+    const tx=result.order;
+    if(result.errcode!==0||!tx)return {verified:false,errcode:result.errcode||-1};
+    if(tx.order_id!==trade||(tx.openid!=null&&tx.openid!==openid)||
+      (tx.env!=null&&tx.env!==1)||(tx.product_id!=null&&tx.product_id!==o.productId))throw Error('mismatch');
+    const status=tx.status;
+    if(![0,7].includes(tx.order_type))throw Error('unknown payment channel');
+    o=orders.find(id);
+    if(status===6&&o.status==='AWAITING_PAYMENT'){
+      await orders.change(id,row=>{if(row.status!=='AWAITING_PAYMENT')throw Error('changed');row.status='CLOSED';});
+    }
+    if([5,8].includes(status)&&tx.left_fee===0&&o.status!=='REFUNDED'&&
+       tx.wx_order_id&&o.paymentId==='xpay-test:'+tx.wx_order_id){
+      await orders.change(id,row=>{
+        row.status='REFUNDED';
+        if(row.refundCase)row.refundCase.state='SUCCESS';
+        row.xpay.refundedAt=now();
+      });
+    }
+    if(![2,3,4].includes(status)||Number(tx.paid_fee)!==o.amountFen||
+       (tx.left_fee!=null&&tx.left_fee!==o.amountFen)||!tx.wx_order_id)return {status,verified:false};
+    const paymentId='xpay-test:'+tx.wx_order_id;
+    if(o.status==='AWAITING_PAYMENT'&&status!==2)return {status,verified:false};
+    if(o.status==='AWAITING_PAYMENT'){
+      if(orders.list().some(r=>r.paymentId===paymentId))throw Error('duplicate');
+      o=await orders.change(id,row=>{
+        if(row.status!=='AWAITING_PAYMENT'||row.paymentId||row.xpay.trade!==trade)throw Error('changed');
+        row.paymentId=paymentId;
+        row.appleIap=tx.order_type===7;
+        row.status='PAID';
+        if(row.productId!=='recommendation_10')row.reviewReminder={state:'PENDING',attempts:0,nextAt:0};
+      });
+      await onPaid(o);
+    }
+    if(o.paymentId!==paymentId||o.status==='REFUNDED')return {status,verified:false};
+    if(o.status==='REFUNDING'&&!o.appleIap&&tx.order_type===0&&o.refundCase?.state==='SUBMITTING'&&tx.left_fee===o.amountFen){
+      const refundId='RF'+trade.slice(2);
+      const reply=await api.request('refund_order',{openid,order_id:trade,refund_order_id:refundId,
+        left_fee:tx.left_fee,refund_fee:o.amountFen,refund_reason:'3',req_from:'2'});
+      if(reply.errcode!==0)throw Error('refund unconfirmed');
+      await orders.change(id,row=>{
+        if(row.status!=='REFUNDING')throw Error('changed');
+        row.refundCase.state='PROCESSING';
+        row.xpay.refundId=refundId;
+      });
+    }else if(!o.xpay.delivered&&['PAID','REVIEWING','NEEDS_INFO','DELIVERED'].includes(o.status)){
+      if(status===2){
+        const ack=await api.request('notify_provide_goods',{order_id:trade});
+        if(ack.errcode!==0)return {status,verified:true,deliveryPending:true};
+      }
+      if(status!==3)await orders.change(id,row=>{row.xpay.delivered=true;});
+    }
+    return {status,verified:true};
+  }
+  function sync(id){
+    if(!busy.has(id))busy.set(id,reconcile(id).finally(()=>{busy.delete(id);next.set(id,now()+60000);}));
+    return busy.get(id);
+  }
+  async function refund(o){
+    if(o.status!=='REFUNDING'||o.refundCase?.approvedFen!==o.amountFen)throw Error('approval');
+    await sync(o.id);
+    return orders.find(o.id);
+  }
+  async function tick(){
+    if(!api.ready()||busy.size)return;
+    const due=orders.list().find(o=>o.xpay&&o.testMode&&(next.get(o.id)||0)<=now()&&
+      (o.status==='REFUNDING'||
+       (o.status==='AWAITING_PAYMENT'&&now()-o.xpay.started<86400000)||
+       ((!o.xpay.delivered||o.appleIap&&now()-o.xpay.started<86400000)&&['PAID','REVIEWING','NEEDS_INFO','DELIVERED'].includes(o.status))));
+    for(const [id,at] of next)if(at<=now())next.delete(id);
+    if(due)await sync(due.id);
+  }
+  return {run,tick,refund};
+}
+module.exports={virtualOrders};

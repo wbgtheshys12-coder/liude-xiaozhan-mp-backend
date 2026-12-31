@@ -76,6 +76,7 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
     const records=all(),order=records.find(item=>item.id===id && (allTestOrders || item.owner===actor));
     if(!order)fail('未找到可撤销的测试订单。',404);
     if(order.testMode!==true)fail('只允许撤销内部测试订单。',403);
+    if(order.xpay)fail('微信沙箱单请查单或走退款审批。',409);
     if(confirmed!==true)fail('请确认撤销这笔测试订单。');
     if(order.status==='TEST_CANCELED')return order;
     if(order.revision!==revision)fail('订单已更新，请刷新后重试。',409);
@@ -139,6 +140,7 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
   function simulatePaid(owner,id){
     const order=owned(owner,id);
     if(!order.testMode)fail('正式订单不允许模拟付款。',403);
+    if(order.xpay)fail('微信沙箱单不可模拟付款。',409);
     return setPaid({id,productId:order.productId,amountFen:order.amountFen,paymentId:'internal-test:'+id},true);
   }
   function unusedTestRecommendation(owner){
@@ -161,7 +163,7 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
       const note=String(body.note||'').trim();if(!note||note.length>4000)fail('请填写4000字以内处理说明。');
       order.status=body.status;order.teacherNote=note;
     }else{
-      if(order.wxTradeNo&&order.status==='AWAITING_PAYMENT')fail('微信交易已发起，资料不可更改。',409);
+      if((order.wxTradeNo||order.xpay)&&order.status==='AWAITING_PAYMENT')fail('微信交易已发起，资料不可更改。',409);
       if(!['AWAITING_PAYMENT','NEEDS_INFO'].includes(order.status))fail('当前状态不可修改，联系老师退回补充资料。',409);
       if(!body.snapshot||typeof body.snapshot!=='object'||Array.isArray(body.snapshot)||Buffer.byteLength(JSON.stringify(body.snapshot))>64000)fail('资料格式错误。');
       if(JSON.stringify(order.snapshot?.document)!==JSON.stringify(body.snapshot.document))delete order.reviewDraft;
@@ -246,7 +248,8 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
   }
   function publicOrder(order,{staff=false}={}) {
     if(!order)return order;
-    const {pdfAudit,delivery,reviewContact,reviewReminder,reviewDraft,sharedRecommendation,testCancellation,wxPrepay,refundHistory,refundCase,...rest}=order;
+    const {xpay,pdfAudit,delivery,reviewContact,reviewReminder,reviewDraft,sharedRecommendation,testCancellation,wxPrepay,refundHistory,refundCase,...rest}=order;
+    if(xpay)rest.sandboxTrade=xpay.trade;
     const refunds=require('./refunds');
     rest.refundCase=refunds.summary(order,staff);
     rest.canRequestRefund=!!refunds.eligible(order);
