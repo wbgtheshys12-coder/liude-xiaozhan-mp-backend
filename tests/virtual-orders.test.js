@@ -31,6 +31,11 @@ for(const channel of [0,7])for(const plan of PLANS)test('xpay service lifecycle 
   await assert.rejects(flow.run(session,{},input));
   const {outTradeNo}=await flow.run(session,role,input);
   const query={action:'query',productId:plan.id,outTradeNo};
+  const goods={Event:'xpay_goods_deliver_notify',Env:1,OpenId:'oid',OutTradeNo:outTradeNo,
+    GoodsInfo:{ProductId:plan.id,Quantity:1},WeChatPayInfo:{MchOrderNo:'wx123'}};
+  assert.equal(await flow.notify({...goods,Env:0}),false);
+  assert.equal(await flow.notify({...goods,OpenId:'other'}),false);
+  assert.equal(await flow.notify(goods),false);
   await assert.rejects(flow.run(session,role,input));
   assert.throws(()=>orders.simulatePaid(owner,id));
   assert.equal(orders.publicOrder(orders.find(id)).xpay,undefined);
@@ -39,7 +44,7 @@ for(const channel of [0,7])for(const plan of PLANS)test('xpay service lifecycle 
   await flow.run(session,role,query);
   assert.equal(orders.find(id).status,'AWAITING_PAYMENT');
   price=plan.amountFen;
-  await Promise.all([flow.run(session,role,query),flow.run(session,role,query)]);
+  assert.deepEqual(await Promise.all([flow.notify(goods),flow.notify(goods)]),[true,true]);
   await flow.run(session,role,query);
   assert.equal(grants,1);assert.equal(acks,1);
   assert.equal(orders.find(id).status,'PAID');
@@ -59,7 +64,10 @@ for(const channel of [0,7])for(const plan of PLANS)test('xpay service lifecycle 
   assert.equal(returns,1);assert.equal(orders.find(id).status,'REFUNDING');
   await flow.run(session,role,query);
   assert.equal(returns,1);
-  status=5;await flow.run(session,role,query);
+  const refund={Event:'xpay_refund_notify',MchOrderId:outTradeNo,OpenId:'oid',WxOrderId:'wx123',RefundFee:price,RetCode:0};
+  assert.equal(await flow.notify(refund),false);
+  status=5;assert.equal(await flow.notify(refund),true);
+  assert.equal(await flow.notify(refund),true);
   status=2;await flow.run(session,role,query);
   assert.equal(orders.find(id).status,'REFUNDED');
   assert.equal(orders.unusedTestRecommendation(owner),undefined);

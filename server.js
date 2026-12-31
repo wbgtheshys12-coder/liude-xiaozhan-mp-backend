@@ -865,6 +865,7 @@ const virtualSandbox=require('./virtual-sandbox').sandbox({
   exchange:code=>codeToOpenid(code,true),token:getWechatAccessToken
 });
 const xpayOrders=require('./virtual-orders').virtualOrders({orders:serviceOrders,api:virtualSandbox,ownerOf:createUserStorageKey,onPaid:queuePaidDraft});
+const xpayPush=require('./xpay-push').push({appid:WECHAT_APPID,notify:xpayOrders.notify});
 function sandboxAllowed(session){
   return !MP_ALLOW_DEV_LOGIN && WECHAT_APPID==='wxd03d251346000689' &&
     canTestServiceCheckout(session) && virtualSandbox.allowed(session,getSessionRoles(session));
@@ -6019,6 +6020,22 @@ const server = http.createServer(async (req, res) => {
   if(freezeOrders&&/service-orders|student-dossier|payment\/notify|checkout\/alipay/.test(url.pathname)){
     sendJson(res,503,{error:'订单数据迁移中，请稍后刷新。'});return;
   }
+  if(url.pathname==='/api/mp/payment/notify/xpay'){
+    const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
+    if(!xpayPush.ready()||MP_ALLOW_DEV_LOGIN||!virtualSandbox.ready()||
+       WECHAT_APPID!=='wxd03d251346000689'||process.env.MP_INTERNAL_TEST_CHECKOUT==='false'){
+      return sendJson(res,503,{error:'disabled'},headers);
+    }
+    try{
+      const raw=req.method==='POST'?(await readBuffer(req,65536)).toString('utf8'):'';
+      const reply=await xpayPush.handle(req.method,url.searchParams,raw);
+      if(typeof reply==='string'){
+        res.writeHead(200,{...headers,'Content-Type':'text/plain; charset=utf-8'});
+        res.end(reply);return;
+      }
+      return sendJson(res,200,reply,headers);
+    }catch{return sendJson(res,403,{error:'unconfirmed'},headers);}
+  }
   if(!journal&&!freezeOrders&&await alipayWeb.route(req,res,url))return;
   if(url.pathname==='/api/mp/payment/admin-penny'||url.pathname==='/api/mp/payment/admin-settlement'){
     const session=requireSession(req,res);if(!session)return;
@@ -6311,6 +6328,7 @@ const server = http.createServer(async (req, res) => {
       adminSettlementReady:Boolean(penny?.canPay()&&!MP_ALLOW_DEV_LOGIN),
       studentPreviewSupported:true,
       virtualSandboxConfigured:virtualSandbox.ready(),
+      virtualPushConfigured:xpayPush.ready(),
       wechatServiceCheckoutReady:wxServices.ready(),
       deployCommit: String(process.env.RENDER_GIT_COMMIT || "").slice(0, 40),
       aboutPosterAvailable: fs.existsSync(path.join(__dirname, "assets", "about-us-20260830.jpg")),

@@ -106,6 +106,27 @@ function virtualOrders({orders,api,ownerOf,onPaid,now=Date.now}){
     for(const [id,at] of next)if(at<=now())next.delete(id);
     if(due)await sync(due.id);
   }
-  return {run,tick,refund};
+  async function notify(event){
+    const goods=event.Event==='xpay_goods_deliver_notify';
+    const trade=goods?event.OutTradeNo:event.MchOrderId;
+    if(!/^SB[a-f0-9]{30}$/.test(trade)||!event.OpenId||
+        (event.Env!=null&&event.Env!==1))return false;
+    const o=orders.list(ownerOf(event.OpenId)).find(r=>r.xpay?.trade===trade);
+    if(!o||o.xpay.openid!==event.OpenId||!o.testMode)return false;
+    if(goods){
+      if(event.Env!==1||event.GoodsInfo?.ProductId!==o.productId||
+        event.GoodsInfo?.Quantity!==1||!event.WeChatPayInfo?.MchOrderNo)return false;
+    }else{
+      if(event.Event!=='xpay_refund_notify'||!event.WxOrderId||
+        o.paymentId!=='xpay-test:'+event.WxOrderId||event.RefundFee!==o.amountFen)return false;
+      if(event.RetCode!==0)return false;
+      if(o.status==='REFUNDED')return true;
+    }
+    const result=await sync(o.id);
+    const current=orders.find(o.id);
+    if(!goods)return current.status==='REFUNDED';
+    return result.verified&&current.paymentId==='xpay-test:'+event.WeChatPayInfo.MchOrderNo;
+  }
+  return {run,tick,refund,notify};
 }
 module.exports={virtualOrders};
