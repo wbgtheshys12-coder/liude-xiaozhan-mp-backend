@@ -861,7 +861,14 @@ async function requestJson(url, options = {}) {
   return { response, payload };
 }
 
-async function codeToOpenid(code) {
+const virtualSandbox=require('./virtual-sandbox').sandbox({
+  exchange:code=>codeToOpenid(code,true),token:getWechatAccessToken
+});
+function sandboxAllowed(session){
+  return !MP_ALLOW_DEV_LOGIN && WECHAT_APPID==='wxd03d251346000689' &&
+    canTestServiceCheckout(session) && virtualSandbox.allowed(session,getSessionRoles(session));
+}
+async function codeToOpenid(code,forSandbox=false) {
   if (MP_ALLOW_DEV_LOGIN && (!WECHAT_APPID || !WECHAT_SECRET)) {
     return {
       openid: MP_DEV_OPENID,
@@ -886,6 +893,7 @@ async function codeToOpenid(code) {
   }
   return {
     openid: payload.openid,
+    ...(forSandbox?{session_key:payload.session_key}:{}),
     unionid: payload.unionid || "",
     source: "wechat",
   };
@@ -6023,11 +6031,24 @@ const server = http.createServer(async (req, res) => {
     }catch{sendJson(res,409,{error:'操作未确认，请刷新核对微信账单，不要重复支付。'},headers);}
     return;
   }
+  if(url.pathname==='/api/mp/payment/virtual-sandbox'){
+    const session=requireSession(req,res);if(!session)return;
+    const headers={'Cache-Control':'private, no-store'};
+    if(req.method!=='POST'||!sandboxAllowed(session)){
+      sendJson(res,403,{error:'沙箱未开放'},headers);return;
+    }
+    try{
+      const result=await virtualSandbox.run(session,getSessionRoles(session),JSON.parse(await readBody(req)));
+      sendJson(res,200,{ok:true,...result},headers);
+    }catch{sendJson(res,409,{error:'沙箱请求未确认，请核对配置或重新查单'},headers);}
+    return;
+  }
   if(url.pathname==='/api/mp/services/catalog'&&req.method==='GET'){
     const config=alipayWeb.configuration(),catalog=serviceOrders.catalog();
+    catalog.virtualSandbox=sandboxAllowed(getSession(req));
     const internalTestCheckout=canTestServiceCheckout(getSession(req));
     const wechat=wxServices.selected(),live=wxServices.ready();
-    sendJson(res,200,{...catalog,internalTestCheckout,paymentProvider:internalTestCheckout?'internal-test':wechat?'wechat':'alipay',notice:wechat?(live?'微信支付，按单购买，不自动续费。':'正式收款尚未开放。'):catalog.notice,visible:internalTestCheckout||process.env.MP_SERVICE_FRAMEWORK_VISIBLE==='true',plans:catalog.plans.map(p=>({...p,checkoutEnabled:internalTestCheckout||(wechat?live:config.miniReady&&config.products.has(p.id))}))},{'Cache-Control':'private, no-store'});
+    sendJson(res,200,{...catalog,internalTestCheckout,paymentProvider:internalTestCheckout?'internal-test':wechat?'wechat':'alipay',notice:wechat?(live?'微信支付，按单购买，不自动续费。':'正式收款尚未开放。'):catalog.notice,visible:internalTestCheckout||process.env.MP_SERVICE_FRAMEWORK_VISIBLE==='true',plans:catalog.plans.map(p=>({...p,checkoutEnabled:internalTestCheckout||(wechat?wxServices.ready(p.id):config.miniReady&&config.products.has(p.id))}))},{'Cache-Control':'private, no-store'});
     return;
   }
   const staffCancelPath='/api/mp/admin/service-orders/cancel-test';
@@ -6286,6 +6307,7 @@ const server = http.createServer(async (req, res) => {
       adminPennyStorage:Boolean(penny?.ready()&&!MP_ALLOW_DEV_LOGIN),
       adminSettlementReady:Boolean(penny?.canPay()&&!MP_ALLOW_DEV_LOGIN),
       studentPreviewSupported:true,
+      virtualSandboxConfigured:virtualSandbox.ready(),
       wechatServiceCheckoutReady:wxServices.ready(),
       deployCommit: String(process.env.RENDER_GIT_COMMIT || "").slice(0, 40),
       aboutPosterAvailable: fs.existsSync(path.join(__dirname, "assets", "about-us-20260830.jpg")),

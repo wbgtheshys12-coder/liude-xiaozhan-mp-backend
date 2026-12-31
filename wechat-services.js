@@ -11,9 +11,13 @@ function createWechatServices({orders,payment,appid,ownerOf,onPaid,durable,env=p
   const busy=new Set();
   const config=()=>payment.getConfiguration();
   const selected=()=>env.MP_SERVICE_PAYMENT_PROVIDER==='wechat';
-  const ready=()=>selected()&&durable()&&(penny?
+  // Only for products cleared for ordinary JSAPI on all supported clients.
+  const allowed=id=>PLANS.some(p=>p.id===id)&&
+    (env.MP_JSAPI_APPROVED_PRODUCTS||'').split(',').some(value=>value.trim()===id);
+  const ready=(id)=>selected()&&durable()&&(penny?
     env.MP_PAYMENT_ENABLED==='false'&&config().configurationComplete&&!config().ready:
-    config().ready&&env.MP_SERVICE_FRAMEWORK_VISIBLE==='true');
+    config().ready&&env.MP_SERVICE_FRAMEWORK_VISIBLE==='true'&&
+      (id===undefined?PLANS.some(p=>allowed(p.id)):allowed(id)));
   function validate(o){
     const c=config();
     if(!o||o.testMode||o.checkoutProvider!=='wechat'||o.checkoutAppId!==appid||
@@ -42,7 +46,7 @@ function createWechatServices({orders,payment,appid,ownerOf,onPaid,durable,env=p
     return orders.find(o.id);
   }
   async function checkout(o,openid){
-    if(!ready())fail('微信收款尚未开放。',503);
+    if(!ready(o?.productId))fail('微信收款尚未开放。',503);
     if(!openid||ownerOf(openid)!==o.owner||o.testMode||o.status!=='AWAITING_PAYMENT'||o.termsVersion!==TERMS_VERSION||
       !(penny?validPenny(o):PLANS.some(p=>p.id===o.productId&&p.amountFen===o.amountFen)))fail('请刷新并核对订单。');
     if(busy.has(o.id))fail('订单正在处理中，请勿重复提交。');

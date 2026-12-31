@@ -14,9 +14,20 @@ function setup(productId='recommendation_10',total=19900){
     if(path.includes('/refund/'))return {...p,status:'SUCCESS',refund_id:'rf'};
     return tx;
   }};
-  const wx=createWechatServices({orders,payment,appid:'app',ownerOf:x=>x,onPaid:()=>state.count++,durable:()=>state.durable,env:{MP_SERVICE_PAYMENT_PROVIDER:'wechat',MP_SERVICE_FRAMEWORK_VISIBLE:'true'}});
+  state.env={MP_SERVICE_PAYMENT_PROVIDER:'wechat',MP_SERVICE_FRAMEWORK_VISIBLE:'true',MP_JSAPI_APPROVED_PRODUCTS:productId};
+  const wx=createWechatServices({orders,payment,appid:'app',ownerOf:x=>x,onPaid:()=>state.count++,durable:()=>state.durable,env:state.env});
   return {wx,o,orders,tx,state};
 }
+test('ordinary JSAPI defaults off and rejects orders outside the approved products',async()=>{
+  const {wx,o,state,tx}=setup();
+  for(const value of [undefined,'','*','unknown','cv_review']){
+    state.env.MP_JSAPI_APPROVED_PRODUCTS=value;
+    assert.equal(wx.ready(),value==='cv_review');
+    assert.equal(wx.ready(o.productId),false);
+    await assert.rejects(wx.checkout(o,'u'),/尚未开放/);
+    assert.equal(tx.out_trade_no,undefined);
+  }
+});
 test('rejects ephemeral ledger, wrong owner, duplicate clicks and tampering',async()=>{
   const {wx,o,orders,tx,state}=setup();
   state.durable=false;await assert.rejects(wx.checkout(o,'u'));state.durable=true;
