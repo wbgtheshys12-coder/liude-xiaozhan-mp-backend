@@ -865,7 +865,16 @@ const virtualSandbox=require('./virtual-sandbox').sandbox({
   exchange:code=>codeToOpenid(code,true),token:getWechatAccessToken
 });
 const xpayOrders=require('./virtual-orders').virtualOrders({orders:serviceOrders,api:virtualSandbox,ownerOf:createUserStorageKey,onPaid:queuePaidDraft});
-const xpayPush=require('./xpay-push').push({appid:WECHAT_APPID,notify:xpayOrders.notify});
+const adminIap=require('./virtual-sandbox').sandbox({adminLive:true,exchange:code=>codeToOpenid(code,true),token:getWechatAccessToken});
+const adminTrials=require('./virtual-orders').virtualOrders({orders:serviceOrders,api:adminIap,adminLive:true,ownerOf:createUserStorageKey,onPaid:queuePaidDraft});
+const xpayPush=require('./xpay-push').push({appid:WECHAT_APPID,notify:event=>{
+  const trade=event.Event==='xpay_goods_deliver_notify'?event.OutTradeNo:event.MchOrderId;
+  return String(trade).startsWith('AT')?adminTrials.notify(event):xpayOrders.notify(event);
+}});
+function trialAllowed(session){
+  return !!journal?.ready()&&process.env.MP_ADMIN_IAP_TRIAL==='enabled'&&xpayPush.ready()&&
+    sandboxAllowed(session)&&adminIap.allowed(session,getSessionRoles(session));
+}
 function sandboxAllowed(session){
   return !MP_ALLOW_DEV_LOGIN && WECHAT_APPID==='wxd03d251346000689' &&
     canTestServiceCheckout(session) && virtualSandbox.allowed(session,getSessionRoles(session));
@@ -6049,6 +6058,24 @@ const server = http.createServer(async (req, res) => {
     }catch{sendJson(res,409,{error:'操作未确认，请刷新核对微信账单，不要重复支付。'},headers);}
     return;
   }
+  if(url.pathname==='/api/mp/payment/admin-iap'){
+    const session=requireSession(req,res);if(!session)return;
+    const headers={'Cache-Control':'private, no-store'};
+    if(req.method!=='POST'||!trialAllowed(session))return sendJson(res,403,{error:'未开放'},headers);
+    try{
+      const body=JSON.parse(await readBody(req));
+      const {serviceId,productId,code,confirmedFen}=body;
+      if(body.action==='query'){
+        const row=serviceOrders.owned(createUserStorageKey(session.openid),serviceId);
+        if(!row.adminLive)throw Error('trial');
+        const result=await adminTrials.run(session,getSessionRoles(session),{action:'query',productId,outTradeNo:row.xpay.trade});
+        return sendJson(res,200,result,headers);
+      }
+      if(body.action!=='create'||body.platform!=='ios')throw Error('trial');
+      const result=await adminTrials.run(session,getSessionRoles(session),{action:'create',serviceId,productId,code,confirmedFen});
+      return sendJson(res,200,result,headers);
+    }catch{return sendJson(res,409,{error:'未确认，请刷新原单；每项仅限一笔，切勿重复付款。'},headers);}
+  }
   if(url.pathname==='/api/mp/payment/virtual-sandbox'){
     const session=requireSession(req,res);if(!session)return;
     const headers={'Cache-Control':'private, no-store'};
@@ -6066,6 +6093,7 @@ const server = http.createServer(async (req, res) => {
   if(url.pathname==='/api/mp/services/catalog'&&req.method==='GET'){
     const config=alipayWeb.configuration(),catalog=serviceOrders.catalog();
     catalog.virtualSandbox=sandboxAllowed(getSession(req));
+    if(trialAllowed(getSession(req)))catalog.adminIap=true;
     const internalTestCheckout=canTestServiceCheckout(getSession(req));
     const wechat=wxServices.selected(),live=wxServices.ready();
     sendJson(res,200,{...catalog,internalTestCheckout,paymentProvider:internalTestCheckout?'internal-test':wechat?'wechat':'alipay',notice:wechat?(live?'微信支付，按单购买，不自动续费。':'正式收款尚未开放。'):catalog.notice,visible:internalTestCheckout||process.env.MP_SERVICE_FRAMEWORK_VISIBLE==='true',plans:catalog.plans.map(p=>({...p,checkoutEnabled:internalTestCheckout||(wechat?wxServices.ready(p.id):config.miniReady&&config.products.has(p.id))}))},{'Cache-Control':'private, no-store'});
@@ -6338,6 +6366,7 @@ const server = http.createServer(async (req, res) => {
       studentPreviewSupported:true,
       virtualSandboxConfigured:virtualSandbox.ready(),
       virtualPushConfigured:xpayPush.ready(),
+      adminIapConfigured:adminIap.ready(),adminIapTrial:process.env.MP_ADMIN_IAP_TRIAL==='enabled',
       wechatServiceCheckoutReady:wxServices.ready(),
       deployCommit: String(process.env.RENDER_GIT_COMMIT || "").slice(0, 40),
       aboutPosterAvailable: fs.existsSync(path.join(__dirname, "assets", "about-us-20260830.jpg")),
@@ -6755,6 +6784,7 @@ initializeCosPersistence()
       const reminderTimer=setInterval(()=>{
         if(freezeOrders||journal&&!journal.ready())return;
         if(!MP_ALLOW_DEV_LOGIN&&process.env.MP_INTERNAL_TEST_CHECKOUT!=='false')void xpayOrders.tick().catch(()=>console.warn('Sandbox reconciliation deferred'));
+        if(!MP_ALLOW_DEV_LOGIN&&journal?.ready()&&adminIap.ready())void adminTrials.tick().catch(()=>console.warn('IAP reconciliation deferred'));
         for(const worker of [reviewReminders,testReviewReminders])void worker.tick().catch(()=>console.warn("Review reminder state could not be updated"));
         void refunds.tick().catch(()=>console.warn('Refund processing deferred'));
       },5000);

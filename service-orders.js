@@ -249,7 +249,7 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
   function publicOrder(order,{staff=false}={}) {
     if(!order)return order;
     const {xpay,pdfAudit,delivery,reviewContact,reviewReminder,reviewDraft,sharedRecommendation,testCancellation,wxPrepay,refundHistory,refundCase,...rest}=order;
-    if(xpay)rest.sandboxTrade=xpay.trade;
+    if(xpay&&!order.adminLive)rest.sandboxTrade=xpay.trade;
     const refunds=require('./refunds');
     rest.refundCase=refunds.summary(order,staff);
     rest.canRequestRefund=!!refunds.eligible(order);

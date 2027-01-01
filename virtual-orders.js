@@ -1,11 +1,15 @@
 'use strict';
 const {PLANS,reviewSource}=require('./service-orders');
-function virtualOrders({orders,api,ownerOf,onPaid,now=Date.now}){
+function virtualOrders({orders,api,ownerOf,onPaid,now=Date.now,adminLive=false}){
+  const {trialProducts}=require('./virtual-sandbox');
+  const matches=trade=>(adminLive?/^AT[a-f0-9]{30}$/:/^SB[a-f0-9]{30}$/).test(trade);
+  const sku=o=>adminLive?trialProducts[o.productId]:o.productId;
+  const prefix=adminLive?'xpay-admin:':'xpay-test:';
   const busy=new Map(),next=new Map();
   function check(o,openid){
     if(!o?.testMode||o.owner!==ownerOf(openid)||o.xpay?.openid!==openid||
-       !/^SB[a-f0-9]{30}$/.test(o.xpay.trade)||
-       !PLANS.some(p=>p.id===o.productId&&p.amountFen===o.amountFen))throw Error('binding');
+       !matches(o.xpay.trade)||!!o.adminLive!==adminLive||
+       !PLANS.some(p=>p.id===o.productId&&(adminLive?100:p.amountFen)===o.amountFen))throw Error('binding');
   }
   async function run(session,role,input){
     if(!api.allowed(session,role))throw Error('disabled');
@@ -20,7 +24,14 @@ function virtualOrders({orders,api,ownerOf,onPaid,now=Date.now}){
       await orders.change(o.id,row=>{
         if(row.revision!==o.revision||row.xpay||row.status!=='AWAITING_PAYMENT'||row.paymentId)throw Error('changed');
         row.xpay={trade:result.outTradeNo,openid:session.openid,started:now()};
-        row.checkoutProvider='xpay-sandbox';
+        if(adminLive){
+          if(!matches(result.outTradeNo)||orders.list().some(r=>r.adminLive&&r.productId===row.productId))throw Error('limit');
+          row.adminLive=true;
+          row.appleIap=true;
+          row.amountFen=100;
+          row.scope='管理员真实内购测试，仅限一次';
+        }
+        row.checkoutProvider=adminLive?'xpay-admin':'xpay-sandbox';
       });
       return result;
     }
@@ -38,15 +49,16 @@ function virtualOrders({orders,api,ownerOf,onPaid,now=Date.now}){
     const tx=result.order;
     if(result.errcode!==0||!tx)return {verified:false,errcode:result.errcode||-1};
     if(tx.order_id!==trade||(tx.openid!=null&&tx.openid!==openid)||
-      (tx.env!=null&&tx.env!==1)||(tx.product_id!=null&&tx.product_id!==o.productId))throw Error('mismatch');
+      (tx.env!=null&&tx.env!==(adminLive?0:1))||(tx.product_id!=null&&tx.product_id!==sku(o)))throw Error('mismatch');
     const status=tx.status;
+    if(adminLive&&tx.order_type!==7)throw Error('not Apple');
     if(![0,7].includes(tx.order_type))throw Error('unknown payment channel');
     o=orders.find(id);
     if(status===6&&o.status==='AWAITING_PAYMENT'){
       await orders.change(id,row=>{if(row.status!=='AWAITING_PAYMENT')throw Error('changed');row.status='CLOSED';});
     }
     if([5,8].includes(status)&&tx.left_fee===0&&o.status!=='REFUNDED'&&
-       tx.wx_order_id&&o.paymentId==='xpay-test:'+tx.wx_order_id){
+       tx.wx_order_id&&o.paymentId===prefix+tx.wx_order_id){
       await orders.change(id,row=>{
         row.status='REFUNDED';
         if(row.refundCase)row.refundCase.state='SUCCESS';
@@ -55,7 +67,7 @@ function virtualOrders({orders,api,ownerOf,onPaid,now=Date.now}){
     }
     if(![2,3,4].includes(status)||Number(tx.paid_fee)!==o.amountFen||
        (tx.left_fee!=null&&tx.left_fee!==o.amountFen)||!tx.wx_order_id)return {status,verified:false};
-    const paymentId='xpay-test:'+tx.wx_order_id;
+    const paymentId=prefix+tx.wx_order_id;
     if(o.status==='AWAITING_PAYMENT'&&status!==2)return {status,verified:false};
     if(o.status==='AWAITING_PAYMENT'){
       if(orders.list().some(r=>r.paymentId===paymentId))throw Error('duplicate');
@@ -99,7 +111,7 @@ function virtualOrders({orders,api,ownerOf,onPaid,now=Date.now}){
   }
   async function tick(){
     if(!api.ready()||busy.size)return;
-    const due=orders.list().find(o=>o.xpay&&o.testMode&&(next.get(o.id)||0)<=now()&&
+    const due=orders.list().find(o=>o.xpay&&!!o.adminLive===adminLive&&o.testMode&&(next.get(o.id)||0)<=now()&&
       (o.status==='REFUNDING'||
        (o.status==='AWAITING_PAYMENT'&&now()-o.xpay.started<86400000)||
        ((!o.xpay.delivered||o.appleIap&&now()-o.xpay.started<86400000)&&['PAID','REVIEWING','NEEDS_INFO','DELIVERED'].includes(o.status))));
@@ -109,23 +121,23 @@ function virtualOrders({orders,api,ownerOf,onPaid,now=Date.now}){
   async function notify(event){
     const goods=event.Event==='xpay_goods_deliver_notify';
     const trade=goods?event.OutTradeNo:event.MchOrderId;
-    if(!/^SB[a-f0-9]{30}$/.test(trade)||!event.OpenId||
-        (event.Env!=null&&event.Env!==1))return false;
+    if(!matches(trade)||!event.OpenId||
+        (event.Env!=null&&event.Env!==(adminLive?0:1)))return false;
     const o=orders.list(ownerOf(event.OpenId)).find(r=>r.xpay?.trade===trade);
     if(!o||o.xpay.openid!==event.OpenId||!o.testMode)return false;
     if(goods){
-      if(event.Env!==1||event.GoodsInfo?.ProductId!==o.productId||
+      if(event.Env!==(adminLive?0:1)||event.GoodsInfo?.ProductId!==sku(o)||
         event.GoodsInfo?.Quantity!==1||!event.WeChatPayInfo?.MchOrderNo)return false;
     }else{
       if(event.Event!=='xpay_refund_notify'||!event.WxOrderId||
-        o.paymentId!=='xpay-test:'+event.WxOrderId||event.RefundFee!==o.amountFen)return false;
+        o.paymentId!==prefix+event.WxOrderId||event.RefundFee!==o.amountFen)return false;
       if(event.RetCode!==0)return false;
       if(o.status==='REFUNDED')return true;
     }
     const result=await sync(o.id);
     const current=orders.find(o.id);
     if(!goods)return current.status==='REFUNDED';
-    return result.verified&&current.paymentId==='xpay-test:'+event.WeChatPayInfo.MchOrderNo;
+    return result.verified&&current.paymentId===prefix+event.WeChatPayInfo.MchOrderNo;
   }
   return {run,tick,refund,notify};
 }

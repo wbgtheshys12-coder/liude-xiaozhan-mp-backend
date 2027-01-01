@@ -22,6 +22,7 @@ for(const channel of [0,7])for(const plan of PLANS)test('xpay service lifecycle 
         paid_fee:price,left_fee:[5,8].includes(status)?0:price,product_id:plan.id}})};
     }});
   const flow=virtualOrders({orders,api,ownerOf:x=>'user-'+x,onPaid:async()=>{grants++}});
+  const notify=require('./xpay-fixture').encryptedNotify(flow.notify);
   const refunds=createRefunds({orders,virtualRefund:flow.refund,env:{}});
   const owner='user-oid',session={openid:'oid',mode:'user'},role={isOwner:true};
   const {id}=orders.create(owner,{termsVersion:TERMS_VERSION,acceptedTerms:true,shareWithTeacher:true,
@@ -31,6 +32,13 @@ for(const channel of [0,7])for(const plan of PLANS)test('xpay service lifecycle 
   await assert.rejects(flow.run(session,{},input));
   const {outTradeNo}=await flow.run(session,role,input);
   const query={action:'query',productId:plan.id,outTradeNo};
+  function assertLocked(){
+    assert.equal(orders.unusedTestRecommendation(owner),undefined);
+    assert.throws(()=>orders.useTestRecommendation(owner,id,[]));
+    assert.throws(()=>orders.draftOrder(id));
+    assert.throws(()=>orders.startReviewDraft(id));
+  }
+  assertLocked();
   const goods={Event:'xpay_goods_deliver_notify',Env:1,OpenId:'oid',OutTradeNo:outTradeNo,
     GoodsInfo:{ProductId:plan.id,Quantity:1},WeChatPayInfo:{MchOrderNo:'wx123'}};
   assert.equal(await flow.notify({...goods,Env:0}),false);
@@ -44,15 +52,17 @@ for(const channel of [0,7])for(const plan of PLANS)test('xpay service lifecycle 
   await flow.run(session,role,query);
   assert.equal(orders.find(id).status,'AWAITING_PAYMENT');
   price=plan.amountFen;
-  assert.deepEqual(await Promise.all([flow.notify(goods),flow.notify(goods)]),[true,true]);
+  assert.deepEqual(await Promise.all([notify(goods),notify(goods)]),[true,true]);
   await flow.run(session,role,query);
   assert.equal(grants,1);assert.equal(acks,1);
   assert.equal(orders.find(id).status,'PAID');
   if(!plan.review)assert.equal(orders.unusedTestRecommendation(owner).id,id);
+  else assert.equal(orders.draftOrder(id).id,id);
   if(channel===7){
     await assert.rejects(refunds.request(owner,{id,revision:orders.find(id).revision,reason:'test',confirmed:true}));
     status=8;await flow.run(session,role,query);
     assert.equal(orders.find(id).status,'REFUNDED');
+    assertLocked();
     assert.equal(returns,0);
     return;
   }
@@ -65,11 +75,10 @@ for(const channel of [0,7])for(const plan of PLANS)test('xpay service lifecycle 
   await flow.run(session,role,query);
   assert.equal(returns,1);
   const refund={Event:'xpay_refund_notify',MchOrderId:outTradeNo,OpenId:'oid',WxOrderId:'wx123',RefundFee:price,RetCode:0};
-  assert.equal(await flow.notify(refund),false);
-  status=5;assert.equal(await flow.notify(refund),true);
-  assert.equal(await flow.notify(refund),true);
+  assert.equal(await notify(refund),false);
+  status=5;assert.equal(await notify(refund),true);
+  assert.equal(await notify(refund),true);
   status=2;await flow.run(session,role,query);
   assert.equal(orders.find(id).status,'REFUNDED');
-  assert.equal(orders.unusedTestRecommendation(owner),undefined);
-  assert.throws(()=>orders.draftOrder(id));
+  assertLocked();
 });
