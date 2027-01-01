@@ -6108,12 +6108,18 @@ const server = http.createServer(async (req, res) => {
     if(admin&&!isAdminSession(session)){sendJson(res,403,{error:'需要后台管理权限。'});return;}
     try{
       const owner=getSessionStorageKey(session);
+      const visibleOrder=o=>admin||!o.testMode||canTestServiceCheckout(session);
+      if(!admin&&req.method==='GET'&&/\/(draft|reviewed-file)$/.test(url.pathname)){
+        const row=serviceOrders.owned(owner,url.searchParams.get('id'));
+        if(!visibleOrder(row))return sendJson(res,404,{error:'订单不可用。'});
+      }
       if(url.pathname.endsWith('/refund-proof')||url.pathname.endsWith('/refund-decision')||url.pathname.endsWith('/refund-request')){
         const headers={'Cache-Control':'private, no-store'};
         if(req.method!=='POST'||(admin?!getSessionRoles(session).isAdminWeb:session.mode!=='user')){
           sendJson(res,403,{error:'无权操作。'},headers);return;
         }
         const body=JSON.parse((await readBuffer(req,1450000)).toString('utf8'));
+        if(!admin&&!visibleOrder(serviceOrders.owned(owner,body.id)))return sendJson(res,404,{error:'订单不可用。'});
         if(url.pathname.endsWith('/refund-proof')){
           sendJson(res,200,await refunds.proof(body.id),headers);return;
         }
@@ -6130,6 +6136,7 @@ const server = http.createServer(async (req, res) => {
         const dateText=formatDocumentDateTimeForLanguage(new Date(),source.language);
         const bytes=await (source.tool==='cv'?createCvTableDocx(title,text,dateText,source.language):createBrandedDocx(title,text,dateText,source.language));
         const filename=(source.tool==='cv'?'留德简历':'动机信')+'-待人工核对.docx';
+        serviceOrders.draftOrder(order.id);
         res.writeHead(200,{'Content-Type':'application/vnd.openxmlformats-officedocument.wordprocessingml.document','Content-Length':bytes.length,'Content-Disposition':`attachment; filename*=UTF-8''${encodeURIComponent(filename)}`,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'});
         res.end(bytes);return;
       }
@@ -6153,7 +6160,7 @@ const server = http.createServer(async (req, res) => {
       }
       if(req.method==='GET'&&url.pathname.endsWith('/service-orders')){
         const compact=admin&&url.searchParams.get('compact')==='1';
-        const records=serviceOrders.list(admin?undefined:owner).map(order=>{
+        const records=serviceOrders.list(admin?undefined:owner).filter(visibleOrder).map(order=>{
           const visible=serviceOrders.publicOrder(order,{staff:admin});
           if(!admin&&order.paymentId&&['PAID','REVIEWING','NEEDS_INFO','DELIVERED'].includes(order.status)){
             const source=reviewSource(order);
@@ -6190,6 +6197,7 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       const body=JSON.parse(await readBody(req)||'{}');let result;
+      if(!admin&&body.id&&!visibleOrder(serviceOrders.owned(owner,body.id)))return sendJson(res,404,{error:'订单不可用。'});
       if(url.pathname.endsWith('/sync')){
         const order=await wxServices.sync(serviceOrders.owned(owner,body.id));
         sendJson(res,200,{ok:true,status:order.status});return;
@@ -6258,6 +6266,7 @@ const server = http.createServer(async (req, res) => {
         const order=serviceOrders.owned(owner,body.id);
         if(session.mode!=='user'){sendJson(res,403,{error:'演示账号不能发起真实支付。'});return;}
         const simulate=url.pathname.endsWith('/simulate-payment');
+        if(order.xpay)return sendJson(res,409,{error:'已绑定微信沙箱交易，请查原单，勿重复支付。'});
         if(order.status==='TEST_CANCELED'){sendJson(res,409,{error:'该测试订单已撤销，请重新下单。'});return;}
         if((order.testMode||simulate)&&(!canTestServiceCheckout(session)||!order.testMode)){sendJson(res,403,{error:'只有已授权的管理员可以模拟自己的测试订单。'});return;}
         if(!order.testMode&&isStaffMiniSession(session)){sendJson(res,403,{error:'管理人员不会发起真实付款。请新建测试订单。'});return;}

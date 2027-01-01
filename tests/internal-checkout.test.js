@@ -67,6 +67,16 @@ test('only verified staff mini-program accounts can simulate their own order; no
   assert.equal(paid.paymentId,'internal-test:'+order.id);
   assert.equal((await call(simulate,owner,{id:order.id,confirmed:true})).body.order.revision,paid.revision);
   assert.equal((await call('/api/mp/admin/payment-orders','synthetic-web-admin')).body.records.length,0);
+  const previous=process.env.MP_INTERNAL_TEST_CHECKOUT;
+  try{
+    process.env.MP_INTERNAL_TEST_CHECKOUT='false';
+    assert.equal((await call(orderPath,owner)).body.records.some(o=>o.id===order.id),false);
+    assert.equal((await call(orderPath+'/draft?id='+order.id,owner)).status,404);
+    assert.equal((await call(orderPath+'/refund-request',owner,{id:order.id,confirmed:true,reason:'test',revision:paid.revision})).status,404);
+  }finally{
+    if(previous===undefined)delete process.env.MP_INTERNAL_TEST_CHECKOUT;
+    else process.env.MP_INTERNAL_TEST_CHECKOUT=previous;
+  }
 });
 test('simulated extended recommendation is scoped to owner and consumed only once',async()=>{
   const owner=await login('owner'),student=await login('student');
