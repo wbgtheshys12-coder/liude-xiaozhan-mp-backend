@@ -2,6 +2,24 @@
 const test=require("node:test"),assert=require("node:assert/strict");
 const {createServiceOrders,TERMS_VERSION,CONTACT_REMINDER_VERSION,reviewSource}=require("../service-orders");
 const {createReviewReminders}=require("../review-reminders");
+test("WeChat selection notifies once after delivery without disclosing profile",async()=>{
+  const {orders,create}=fixture(),o=create("recommendation_10");
+  orders.bindCheckout(o.id,"wechat","app","seller");
+  orders.paid({id:o.id,amountFen:o.amountFen,productId:o.productId,paymentId:"wx:123"});
+  orders.change(o.id,row=>{row.status="DELIVERED";});
+  const sent=[];
+  const worker=createReviewReminders({orders,env:{MP_DOCUMENT_GROUP_WEBHOOK_URL:"https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=fixture"},send:async(_,m)=>sent.push(m.markdown.content)});
+  await worker.tick();await worker.tick();
+  assert.equal(sent.length,1);
+  assert.match(sent[0],/选校待联系/);
+  assert.ok(sent[0].includes(o.id));
+  assert.doesNotMatch(sent[0],/初稿|synthetic-owner/);
+  const contact=()=>orders.contact(o.id,orders.find(o.id).revision,'staff','hello',row=>row.owner==='synthetic-owner');
+  assert.ok(contact().reviewContact);
+  assert.throws(contact,/已发起联系/);
+  orders.change(o.id,row=>{row.status='REFUNDED';});
+  assert.throws(contact,/状态已变化/);
+});
 function fixture(){
   let records=[];
   const orders=createServiceOrders({file:"fake",read:()=>structuredClone(records),write:(_,value)=>{records=structuredClone(value);return true;}});

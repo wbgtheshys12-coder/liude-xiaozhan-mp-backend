@@ -14,6 +14,12 @@ const PURCHASE_NOTICE = '购买仅包含订单列明的服务，不影响继续�
 const REVIEW_LABEL = '人工核对版 · 请申请人作最终确认';
 function isReviewOrder(order) {return PLANS.some(plan=>plan.id===order?.productId && plan.review);}
 const ACTIVE_REVIEW=['PAID','REVIEWING','NEEDS_INFO'];
+function paidSelection(o){
+  return o?.productId==='recommendation_10'&&!o.testMode&&o.checkoutProvider==='wechat'&&o.paymentId?.startsWith('wx:');
+}
+function canNotify(o){
+  return (isReviewOrder(o)&&ACTIVE_REVIEW.includes(o.status))||(paidSelection(o)&&['PAID','DELIVERED'].includes(o.status));
+}
 const CANCELLABLE_TEST_STATES=new Set(['AWAITING_PAYMENT','PAID','REVIEWING','NEEDS_INFO','DELIVERED','REFUND_REQUESTED']);
 function reviewSource(order) {
   const doc=order?.snapshot?.document, tool=order?.productId==='cv_review'?'cv':'motivation';
@@ -133,7 +139,7 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
     if(records.some(o=>o.id!==id&&o.paymentId===paymentId))fail('支付流水已用于另一订单。',409);
     if(order.paymentId){if(order.paymentId!==paymentId)fail('重复支付请人工核查退款。',409);return order;}
     order.paymentId=paymentId;order.status='PAID';order.revision++;order.updatedAt=new Date().toISOString();
-    if(isReviewOrder(order)){order.reviewReminder={state:'PENDING',attempts:0,nextAt:0};}
+    if(isReviewOrder(order)||paidSelection(order)){order.reviewReminder={state:'PENDING',attempts:0,nextAt:0};}
     save(records);return order;
   }
   function paid(args){return setPaid(args);}
@@ -178,7 +184,9 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
     return order;
   }
   function contact(id,revision,staff,message,send){
-    const order=reviewable(id,revision,['PAID','REVIEWING','NEEDS_INFO','DELIVERED']);
+    const order=find(id);
+    if(!paidSelection(order))reviewable(id,revision,['PAID','REVIEWING','NEEDS_INFO','DELIVERED']);
+    else if(order.revision!==revision||!canNotify(order))fail('订单状态已变化，请刷新后操作。',409);
     const text=String(message||'').trim();
     if(!text||text.length>800)fail('请填写1–800字的联系内容。');
     if(order.reviewContact)fail('此订单已发起联系，请在客服消息中继续沟通。',409);
@@ -203,7 +211,7 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
   function claimReminder(now,{testMode=false}={}){
     const rows=all(),order=rows.find(row=>{
       const reminder=row.reviewReminder;
-      return Boolean(row.testMode)===testMode&&row.paymentId&&isReviewOrder(row)&&ACTIVE_REVIEW.includes(row.status)&&reminder&&
+      return Boolean(row.testMode)===testMode&&row.paymentId&&canNotify(row)&&reminder&&
         ((['PENDING','RETRYING'].includes(reminder.state)&&reminder.nextAt<=now)||(reminder.state==='SENDING'&&reminder.nextAt<=now));
     });
     if(!order)return null;
@@ -220,7 +228,7 @@ function createServiceOrders({read,write,file,enabled=()=>false}) {
   }
   function retryReminder(id){
     const rows=all(),order=rows.find(item=>item.id===id);
-    if(!order?.paymentId||!isReviewOrder(order)||!ACTIVE_REVIEW.includes(order.status)||order.reviewReminder?.state!=='FAILED') fail('当前订单无需重发群提醒。',409);
+    if(!order?.paymentId||!canNotify(order)||order.reviewReminder?.state!=='FAILED') fail('当前订单无需重发群提醒。',409);
     order.reviewReminder={state:'PENDING',attempts:0,nextAt:0};save(rows);
   }
   function draftOrder(id){

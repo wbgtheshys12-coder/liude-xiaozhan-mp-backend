@@ -55,17 +55,18 @@ function createReviewReminders({orders,env=process.env,send=wecom.deliver,now=Da
     try {
       const order=await orders.claimReminder(now(),{testMode});
       if(!order)return false;
-      const label=order.productId==="cv_review"?"留德简历":"动机信";
+      const selection=order.productId==="recommendation_10";
+      const label=selection?"院校专业推荐":order.productId==="cv_review"?"留德简历":"动机信";
       const link=config.origin+"/admin#payments/"+encodeURIComponent(order.id);
       let sent=false;
       try{
         const authorized=order.contactReminderConsent?.version===CONTACT_REMINDER_VERSION && Boolean(order.contactReminderConsent.acceptedAt);
-        const summary=testMode ? contactLines(null,true) : authorized ? contactLines(order.snapshot,false) : ["> 联系资料请登录后台查看。"];
+        const summary=testMode ? contactLines(null,true) : !selection && authorized ? contactLines(order.snapshot,false) : ["> 联系资料请登录后台查看。"];
         const content=[
-          `**${testMode?'【内部测试 · 未扣款】':'【文书待核对】'}${label}订单${testMode?'模拟付款成功':'已付款'}**`,
+          `**${testMode?'【内部测试 · 未扣款】':selection?'【选校待联系】':'【文书待核对】'}${label}订单${testMode?'模拟付款成功':'已付款'}**`,
           `> 订单号：${order.id}`,
           ...summary,
-          `[打开该订单](${link})，登录后查看完整资料、下载初稿并主动联系学生。`
+          selection ? `[打开该订单](${link})，登录后台联系学生。` : `[打开该订单](${link})，登录后查看完整资料、下载初稿并主动联系学生。`
         ].join("\n");
         await send(config.url,{msgtype:"markdown",markdown:{content}});
         sent=true;

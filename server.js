@@ -6269,7 +6269,7 @@ const server = http.createServer(async (req, res) => {
         result=await serviceOrders.contact(body.id,body.revision,owner,body.message,(order,message)=>{
           const id='review-contact-'+order.id;
           if(readJsonlFile(MP_MESSAGES_FILE).some(item=>item.id===id))return true;
-          return appendJsonlRecord(MP_MESSAGES_FILE,{id,direction:'staff',content:(order.testMode?'【内部测试】':'')+'【文书老师主动联系】'+message,senderLabel:getMessageSenderLabel(session),user:{storageKey:order.owner},createdAt:new Date().toISOString()});
+          return appendJsonlRecord(MP_MESSAGES_FILE,{id,direction:'staff',content:(order.testMode?'【内部测试】':'')+(order.productId==='recommendation_10'?'【选校老师主动联系】':'【文书老师主动联系】')+message,senderLabel:getMessageSenderLabel(session),user:{storageKey:order.owner},createdAt:new Date().toISOString()});
         });
       }
       else if(admin){
@@ -6319,7 +6319,7 @@ const server = http.createServer(async (req, res) => {
         if(wxServices.selected()){
           if(body.provider!=='wechat'){sendJson(res,409,{error:'请更新微信小程序后付款。'});return;}
           if(order.productId==='cv_review')verifyCvTimeline({toolKey:'cv',cvTimelinePolicy:1,form:reviewSource(order).form});
-          if(order.productId!=='recommendation_10'&&(!reviewReminders.configured()||!OFFLINE_DOCUMENT_TRANSLATION)){sendJson(res,503,{error:'文书服务尚未就绪，请稍后再试。'});return;}
+          if(!reviewReminders.configured()||(order.productId!=='recommendation_10'&&!OFFLINE_DOCUMENT_TRANSLATION)){sendJson(res,503,{error:'服务尚未就绪，请稍后再试。'});return;}
           sendJson(res,200,{ok:true,...await wxServices.checkout(order,session.openid)},{'Cache-Control':'no-store'});return;
         }
         sendJson(res,200,{ok:true,provider:'alipay',checkoutUrl:alipayWeb.makeLink(order)},{'Cache-Control':'no-store'});return;
@@ -6377,7 +6377,7 @@ const server = http.createServer(async (req, res) => {
       recommendationReviewedTranscriptReuseEnabled: true,
       recommendationFileReplayDisabled: true,
       adminStudentDossiersEnabled: true,
-      refundNoticeConfigured:refunds.configured(false),refundTestNoticeConfigured:refunds.configured(true),refundExecutionEnabled:refunds.enabled(),
+      paymentReminderConfigured:reviewReminders.configured(),refundNoticeConfigured:refunds.configured(false),refundTestNoticeConfigured:refunds.configured(true),refundExecutionEnabled:refunds.enabled(),
       adminTestOrderCancellationEnabled: true,
       webSeparated: true,
       wechatConfigured: Boolean(WECHAT_APPID && WECHAT_SECRET),
