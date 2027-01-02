@@ -47,7 +47,14 @@ function virtualOrders({orders,api,ownerOf,onPaid,now=Date.now,adminLive=false})
     const {openid,trade}=o.xpay;
     const result=await api.request('query_order',{openid,order_id:trade});
     const tx=result.order;
-    if(result.errcode!==0||!tx)return {verified:false,errcode:result.errcode||-1};
+    if(result.errcode!==0||!tx){
+      const failure={verified:false,errcode:result.errcode||-1};
+      if(adminLive&&result.errcode===268490002){
+        failure.detail=String(result.errmsg||'').split(/rid[:：]|https?:/i)[0]
+          .replace(/[a-z0-9_=-]{18,}/gi,'[redacted]').slice(0,120);
+      }
+      return failure;
+    }
     if(tx.order_id!==trade||(tx.openid!=null&&tx.openid!==openid)||
       (tx.env!=null&&tx.env!==(adminLive?0:1))||(tx.product_id!=null&&tx.product_id!==sku(o)))throw Error('mismatch');
     const status=tx.status;

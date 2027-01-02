@@ -3,12 +3,13 @@ const {sandbox,trialProducts}=require('../virtual-sandbox');
 const {createServiceOrders,TERMS_VERSION,PLANS}=require('../service-orders');
 const {virtualOrders}=require('../virtual-orders');
 for(const plan of PLANS)test('owner live trial '+plan.id,async()=>{
-  let rows=[],paid=0,amount=1,status=2;
+  let missing=true,rows=[],paid=0,amount=1,status=2;
   const orders=createServiceOrders({read:()=>structuredClone(rows),write:(_,v)=>{rows=structuredClone(v);return true;}});
   const productId=plan.id,sku=trialProducts[productId];
   const api=sandbox({adminLive:true,env:{MP_VIRTUAL_PAY_APP_KEY:'live-fixture'},exchange:async()=>({openid:'owner',session_key:'fake'}),token:async()=>'fake',post:async(url,{body})=>{
     const data=JSON.parse(body);
     assert.equal(data.env,0);
+    if(missing)return {ok:true,json:async()=>({errcode:268490002,errmsg:'bad order_id rid:123456'})};
     return {ok:true,json:async()=>({errcode:0,order:{order_id:data.order_id,order_type:7,wx_order_id:'wx',status,paid_fee:amount,left_fee:status===8?0:amount,product_id:sku,env:0}})};
   }});
   const flow=virtualOrders({orders,api,adminLive:true,ownerOf:x=>x,onPaid:async()=>paid++});
@@ -22,6 +23,11 @@ for(const plan of PLANS)test('owner live trial '+plan.id,async()=>{
   assert.deepEqual([s.productId,s.goodsPrice,s.env,s.buyQuantity],[sku,100,0,1]);
   await assert.rejects(flow.run(session,role,{...input,serviceId:make(2).id}));
   assert.throws(()=>orders.simulatePaid('owner',id));
+  const failed=await flow.run(session,role,{action:'query',productId,outTradeNo:s.outTradeNo});
+  assert.equal(failed.detail,'bad order_id ');
+  assert.equal(failed.verified,false);
+  assert.equal(paid,0);
+  missing=false;
   const notify=require('./xpay-fixture').encryptedNotify(flow.notify);
   const event={Event:'xpay_goods_deliver_notify',Env:0,OpenId:'owner',OutTradeNo:s.outTradeNo,GoodsInfo:{ProductId:sku,Quantity:1},WeChatPayInfo:{MchOrderNo:'wx'}};
   assert.equal(await notify(event),false);
