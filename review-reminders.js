@@ -31,7 +31,7 @@ function contactLines(snapshot, testMode) {
     safeText(form.targetProgram,120) && `> 目标院校／专业：${safeText(form.targetProgram,120)}`
   ].filter(Boolean);
 }
-function createReviewReminders({orders,env=process.env,send=wecom.deliver,now=Date.now,testMode=false}){
+function createReviewReminders({orders,env=process.env,send=wecom.deliver,now=Date.now,testMode=false,summaryOnly=false}){
   let running=false;
   function target(){
     try {
@@ -61,7 +61,7 @@ function createReviewReminders({orders,env=process.env,send=wecom.deliver,now=Da
       let sent=false;
       try{
         const authorized=order.contactReminderConsent?.version===CONTACT_REMINDER_VERSION && Boolean(order.contactReminderConsent.acceptedAt);
-        const summary=testMode ? contactLines(null,true) : !selection && authorized ? contactLines(order.snapshot,false) : ["> 联系资料请登录后台查看。"];
+        const summary=testMode ? contactLines(null,true) : !summaryOnly && !selection && authorized ? contactLines(order.snapshot,false) : ["> 联系资料请登录后台查看。"];
         const content=[
           `**${testMode?'【内部测试 · 未扣款】':selection?'【选校待联系】':'【文书待核对】'}${label}订单${testMode?'模拟付款成功':'已付款'}**`,
           `> 订单号：${order.id}`,

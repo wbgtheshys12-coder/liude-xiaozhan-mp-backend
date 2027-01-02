@@ -20,6 +20,23 @@ test("WeChat selection notifies once after delivery without disclosing profile",
   orders.change(o.id,row=>{row.status='REFUNDED';});
   assert.throws(contact,/状态已变化/);
 });
+test("shared support group excludes contact details and rejects test destination",async()=>{
+  const {orders,create,pay}=fixture();
+  const o=create("cv_review");
+  pay(o);
+  orders.change(o.id,row=>{
+    row.contactReminderConsent={version:CONTACT_REMINDER_VERSION,acceptedAt:"yes"};
+    row.snapshot={profile:{name:"PRIVATE",phone:"123456789"}};
+  });
+  const url="https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=fixture";
+  const sent=[];
+  const opts={orders,summaryOnly:true,env:{MP_DOCUMENT_GROUP_WEBHOOK_URL:url},send:async(_,m)=>sent.push(m.markdown.content)};
+  assert.equal(await createReviewReminders(opts).tick(),true);
+  assert.doesNotMatch(sent[0],/PRIVATE|123456789|姓名|电话/);
+  opts.env.MP_DOCUMENT_TEST_GROUP_WEBHOOK_URL=url;
+  assert.equal(createReviewReminders(opts).configured(),false);
+  assert.equal(createReviewReminders({...opts,testMode:true}).configured(),false);
+});
 function fixture(){
   let records=[];
   const orders=createServiceOrders({file:"fake",read:()=>structuredClone(records),write:(_,value)=>{records=structuredClone(value);return true;}});

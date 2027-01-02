@@ -179,7 +179,9 @@ const journal=process.env.MP_ORDER_STORAGE==='cos-v1'?require('./cos-order-journ
 }):null;
 const serviceOrders=journal?journal.orders:createServiceOrders(orderOptions);
 const alipayWeb = createAlipayWeb({orders:serviceOrders,readBuffer,durable:externalPersistentDataDirConfigured});
-const reviewReminders=createReviewReminders({orders:serviceOrders});
+const paymentGroupEnv={...process.env,MP_DOCUMENT_GROUP_WEBHOOK_URL:afterSalesTarget()};
+const reviewReminders=createReviewReminders({orders:serviceOrders,env:paymentGroupEnv,summaryOnly:true});
+let lastPaymentProbe=0;
 const pennyApi=require('./admin-penny');
 const penny=journal&&pennyApi.createPenny({cos:cosStorage,payment:paymentService,appid:WECHAT_APPID,ownerOf:createUserStorageKey});
 async function queuePaidDraft(order){
@@ -197,7 +199,7 @@ function paidRecommendation(session){
   if(session?.mode!=='user'||isStaffMiniSession(session))return null;
   return serviceOrders.list(getSessionStorageKey(session)).find(o=>!o.testMode&&o.status==='PAID'&&o.productId==='recommendation_10'&&o.paymentId?.startsWith('wx:'));
 }
-const testReviewReminders=createReviewReminders({orders:serviceOrders,testMode:true});
+const testReviewReminders=createReviewReminders({orders:serviceOrders,testMode:true,env:paymentGroupEnv});
 const refundEnv={...process.env,MP_AFTER_SALES_WEBHOOK_URL:afterSalesTarget()};
 const refunds=require('./refunds').createRefunds({orders:serviceOrders,wx:wxServices,virtualRefund:o=>xpayOrders.refund(o),cos:cosStorage,env:refundEnv});
 const testRecommendationInFlight=new Set();
@@ -6128,7 +6130,7 @@ const server = http.createServer(async (req, res) => {
     if(!dossier){sendJson(res,404,{error:'该订单尚未建立学生档案。'},headers);return;}
     sendJson(res,200,{ok:true,dossier},headers);return;
   }
-  const reviewPaths=['/api/mp/admin/service-orders/contact','/api/mp/admin/service-orders/deliver','/api/mp/admin/service-orders/draft','/api/mp/admin/service-orders/reminder/retry','/api/mp/service-orders/reviewed-file','/api/mp/service-orders/recommendation'];
+  const reviewPaths=['/api/mp/admin/service-orders/reminder/probe','/api/mp/admin/service-orders/contact','/api/mp/admin/service-orders/deliver','/api/mp/admin/service-orders/draft','/api/mp/admin/service-orders/reminder/retry','/api/mp/service-orders/reviewed-file','/api/mp/service-orders/recommendation'];
   reviewPaths.push('/api/mp/service-orders/refund-request','/api/mp/admin/service-orders/refund-decision','/api/mp/admin/service-orders/refund-proof');
   if([...reviewPaths,'/api/mp/service-orders/draft','/api/mp/service-orders/sync','/api/mp/admin/service-orders/refund','/api/mp/service-orders','/api/mp/service-orders/checkout','/api/mp/service-orders/simulate-payment','/api/mp/service-orders/update','/api/mp/admin/service-orders'].includes(url.pathname)){
     const session=requireSession(req,res);if(!session)return;
@@ -6235,6 +6237,14 @@ const server = http.createServer(async (req, res) => {
         if(!getSessionRoles(session).isAdminWeb||process.env.MP_WECHAT_REFUNDS_ENABLED!=='true'){sendJson(res,403,{error:'暂未授权后台退款，请由财务核对。'});return;}
         const order=await wxServices.refund(body.id,body.revision,body.confirmed);
         sendJson(res,200,{ok:true,status:order.status});return;
+      }
+      if(url.pathname.endsWith('/reminder/probe')){
+        if(!admin||!getSessionRoles(session).isAdminWeb||body.confirm!==true)return sendJson(res,403,{error:'需要后台管理员确认。'});
+        if(!reviewReminders.configured())return sendJson(res,503,{error:'接单群配置无效或与测试群重复。'});
+        if(Date.now()-lastPaymentProbe<60000)return sendJson(res,429,{error:'请一分钟后再试。'});
+        lastPaymentProbe=Date.now();
+        await require('./wecom-delivery').deliver(paymentGroupEnv.MP_DOCUMENT_GROUP_WEBHOOK_URL,{msgtype:'text',text:{content:'【留德小栈 · 接单通道测试】院校推荐、动机信、简历共用此群。无真实订单、未扣款，无需联系学生。'}});
+        return sendJson(res,200,{ok:true});
       }
       if(url.pathname.endsWith('/reminder/retry')){
         const worker=serviceOrders.find(body.id)?.testMode?testReviewReminders:reviewReminders;

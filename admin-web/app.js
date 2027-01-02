@@ -228,7 +228,7 @@
       const reminder=order.reviewReminder;
       const reminderState={SENT:'已发送',PENDING:'等待发送',SENDING:order.status==='TEST_CANCELED'?'撤销前已发起，送达状态未确认':'发送中',RETRYING:'失败后等待重试',FAILED:'发送失败',CANCELED:'已停止'}[reminder?.state];
       const reminderConfigured=order.testMode?services.testReviewRemindersConfigured:services.reviewRemindersConfigured;
-      const alert=reminder?`<p class="fine-print">${order.testMode?'测试群提醒':'文书群提醒'}：${order.status!=='TEST_CANCELED'&&reminder.state!=='SENT'&&!reminderConfigured?'机器人尚未配置':reminderState}${reminder.state==='FAILED'&&reminderConfigured?' <button class="review-reminder-retry">重新发送提醒</button>':''}</p>`:'';
+      const alert=reminder?`<p class="fine-print">${order.testMode?'测试群提醒':'客服售后群提醒'}：${order.status!=='TEST_CANCELED'&&reminder.state!=='SENT'&&!reminderConfigured?'机器人尚未配置':reminderState}${reminder.state==='FAILED'&&reminderConfigured?' <button class="review-reminder-retry">重新发送提醒</button>':''}</p>`:'';
       const cancel=services.canCancelTestOrders && order.testMode && order.status!=='TEST_CANCELED'
         ? '<p><button class="danger-button cancel-test-order" type="button">撤销测试订单</button></p>'
         : order.status==='TEST_CANCELED' ? `<p class="fine-print">已撤销 · ${escapeHtml(displayDate(order.testCanceledAt))} · 保留测试记录，不触发退款。</p>` : '';
@@ -238,6 +238,19 @@
       const delivery=review && order.status==='REVIEWING' ? `<fieldset><legend>${order.testMode?'模拟交付 · 仅限测试件':'交付带标注的人工核对版'}</legend><label>PDF（最多 8 MB）<input type="file" class="review-file" accept=".pdf,application/pdf"></label><label>核对说明（学生可见）<textarea class="review-note" maxlength="600" placeholder="${order.testMode?'仅供测试，不可用于申请':'本次核对内容、仍需学生确认的事实和提交要求'}"></textarea></label><label><input type="checkbox" class="review-marked" data-mode="${order.testMode?'test':'yes'}">${order.testMode?'文件已标注仅供测试，不代表人工核对':'已完成人工核对，并在文件内标注核对状态'}</label><button class="review-deliver" ${order.reviewContact?'':'disabled'}>上传并交付</button></fieldset>` : '';
       return `<article class="card${order.id===target?' focused-order':''}" id="service-card-${escapeHtml(order.id)}" data-order="${escapeHtml(order.id)}" data-revision="${order.revision}"><h3>${order.testMode?'【内部模拟 · 未扣款】':''}${escapeHtml(order.title)} · ¥${(order.amountFen/100).toFixed(2)}</h3><p>${escapeHtml(labels[order.status]||order.status)}</p><p class="fine-print">订单 ${escapeHtml(order.id)} · 账号 ${escapeHtml(order.owner)}</p>${!dossier && order.paymentId && !["AWAITING_PAYMENT","TEST_CANCELED"].includes(order.status)?`<p><a href="${orderHash(order.id)}">查看学生档案</a></p>`:""}<p>${escapeHtml(order.teacherNote||'')}</p>${alert}${draft}${contact}${delivery}${cancel}${order.delivery&&order.status==='DELIVERED'?'<p>已交付：'+escapeHtml(order.delivery.label)+'</p>':''}${refundPanel(order,services.refundsEnabled)}${!order.refundCase&&order.checkoutProvider==='wechat'&&['REFUND_REQUESTED','REFUNDING'].includes(order.status)?'<button class="wx-refund">'+(order.status==='REFUNDING'?'查询退款进度':'原路全额退款')+'</button>':''}${transitions.length?`<label>处理状态<select class="service-status">${transitions.map(s=>`<option value="${s}">${labels[s]}</option>`).join('')}</select></label><label>处理说明 / 交付内容<textarea class="service-note" maxlength="4000"></textarea></label><button class="service-update" data-id="${escapeHtml(order.id)}" data-revision="${order.revision}">保存处理结果</button>`:''}</article>`;
     }).join('')||'<p>暂无服务订单。</p>';
+    if(services.reviewRemindersConfigured){
+      const probe=document.createElement('button');
+      probe.textContent='测试客服售后群接单通知';
+      probe.onclick=async()=>{
+        if(!confirm('向正式客服售后群发送一条标明测试的通知？不创建订单，不扣款。'))return;
+        probe.disabled=true;
+        try{
+          await api('/api/mp/admin/service-orders/reminder/probe',{method:'POST',body:JSON.stringify({confirm:true})});
+          setMessage('企业微信接口已接受测试消息，请核对群内显示。',true);
+        }catch(e){setMessage(e.message);}finally{probe.disabled=false;}
+      };
+      $('serviceOrdersList').prepend(probe);
+    }
     if(target && changed)$('dossierDetail').scrollIntoView({block:'start'});
     const payload = await api("/api/mp/admin/payment-orders");
     if(token!==state.token||requestId!==state.dossierLoadId)return;
